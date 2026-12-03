@@ -36,3 +36,5 @@ public/images_OLD/
 # Local source archives (e.g. src.7z, 26 MB) - keep out of the repository
 *.7z
 *.zip
+
+backups/
