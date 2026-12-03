@@ -1,12 +1,12 @@
 import { KRIYA_LABELS, type KriyaAction } from '../music/talaPractice'
 
-export function KriyaIllustration({ action, beatNo }: { action: KriyaAction; beatNo: number }) {
+export function KriyaIllustration({ action, beatNo, compact = false }: { action: KriyaAction; beatNo: number; compact?: boolean }) {
   const tap = action === 'tap'
   const wave = action === 'wave'
   const fingers = ['little', 'ring', 'middle', 'index'] as const
   return (
-    <div style={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:12,background:'var(--surface)',border:'1px solid var(--border)',borderRadius:12,padding:14,marginBottom:'var(--space-3)',minWidth:0}}>
-      <svg viewBox="0 0 230 150" role="img" aria-label={`Hand action for beat ${beatNo}: ${KRIYA_LABELS[action]}`} style={{width:'clamp(100px, 28vw, 170px)',maxWidth:'100%',height:'auto',aspectRatio:'230 / 150',flex:'0 1 170px'}}>
+    <div style={{display:'flex',alignItems:'center',flexWrap:compact?'nowrap':'wrap',gap:compact?10:12,background:'var(--surface)',border:'1px solid var(--border)',borderRadius:12,padding:compact?'6px 10px':14,marginBottom:compact?0:'var(--space-3)',minWidth:0}}>
+      <svg viewBox="0 0 230 150" role="img" aria-label={`Hand action for beat ${beatNo}: ${KRIYA_LABELS[action]}`} style={compact?{width:84,height:'auto',aspectRatio:'230 / 150',flex:'0 0 84px'}:{width:'clamp(100px, 28vw, 170px)',maxWidth:'100%',height:'auto',aspectRatio:'230 / 150',flex:'0 1 170px'}}>
         <path d="M20 130 Q95 105 205 135" fill="none" stroke="#527e73" strokeWidth="10" opacity=".45"/>
         <g style={{transform:tap?'translate(0px,10px)':wave?'rotate(-12deg)':'none',transformOrigin:'120px 100px',transition:'transform 180ms ease'}}>
           <path d="M83 140 L83 92 Q62 69 71 64 Q77 60 89 78 L89 88 L165 88 L163 114 Q158 124 149 128 L149 140" fill="#f5c4a2" stroke="#a9674a" strokeWidth="2"/>
@@ -26,8 +26,8 @@ export function KriyaIllustration({ action, beatNo }: { action: KriyaAction; bea
       </svg>
       <div style={{minWidth:0,flex:'1 1 150px',overflowWrap:'anywhere'}}>
         <div style={{fontSize:'0.7rem',color:'var(--text-muted)',textTransform:'uppercase',letterSpacing:'.06em'}}>Current kriyā · Beat {beatNo}</div>
-        <div style={{fontFamily:'var(--font-display)',fontSize:'1.2rem',fontWeight:700,color:'var(--accent)',margin:'3px 0'}}>{KRIYA_LABELS[action]}</div>
-        <div style={{fontSize:'0.78rem',color:'var(--text-muted)',lineHeight:1.4}}>{tap?'Bring the hand down gently to the thigh, then lift.':wave?'Lift the hand and turn the palm outward for the wave.':'Touch the highlighted finger with the other hand. Count little, ring, middle, index; repeat for longer laghus. The thumb is not counted.'}</div>
+        <div style={{fontFamily:'var(--font-display)',fontSize:compact?'1rem':'1.2rem',fontWeight:700,color:'var(--accent)',margin:'3px 0'}}>{KRIYA_LABELS[action]}</div>
+        {!compact && <div style={{fontSize:'0.78rem',color:'var(--text-muted)',lineHeight:1.4}}>{tap?'Bring the hand down gently to the thigh, then lift.':wave?'Lift the hand and turn the palm outward for the wave.':'Touch the highlighted finger with the other hand. Count little, ring, middle, index; repeat for longer laghus. The thumb is not counted.'}</div>}
       </div>
     </div>
   )

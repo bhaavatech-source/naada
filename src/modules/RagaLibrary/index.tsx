@@ -1,8 +1,11 @@
-﻿import { useState, useRef, useCallback, useEffect } from 'react'
+﻿import { SVARA_REGISTRY } from '../../music/tuning'
+import { memo, useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
+import { Download } from 'lucide-react'
 import { MELAKARTAS, CHAKRA_NAMES } from '../../data/ragas'
 import { useAppStore } from '../../store/useAppStore'
 import { getAudioContext, getAudioOutputTime, stopSequence } from '../../audio/engine'
+import { playInstrumentNote, isSteadySvaraRatio } from '../../audio/instrumentVoice'
 import type { Melakarta } from '../../types/index'
 import { tokeniseNotation } from '../../audio/engine';
 import {
@@ -27,7 +30,13 @@ import {
   getMelakartaVariantMap,
 } from '../../music/svaraMapping'
 import { groupNotationTokens } from '../../music/notationLayout'
-import { RagaHandGuide, type PracticeClock } from '../../components/RagaHandGuide'
+import { useHandGuide, HandGuideSettings, LiveHandGuide, KriyaMark, KriyaLegend, PracticeTalaSelect, kriyaMarksForSlots, type PracticeClock, type KriyaMarkInfo } from '../../components/RagaHandGuide'
+import { exportLessonSequence, type LessonExportFormat } from '../../audio/lessonExport'
+import { buildRagaExportSegment } from '../../music/ragaLessonExport'
+import { PHRASE_PAUSE_BEATS } from '../../music/janyaCurriculum'
+import { KALAMS, phraseBreathSeconds, planPracticeFlow, talaFromCurriculum } from '../../music/practiceTiming'
+import { TALAS } from '../../data/talas'
+import type { Tala } from '../../types/index'
 
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -41,19 +50,11 @@ import { RagaHandGuide, type PracticeClock } from '../../components/RagaHandGuid
 // || → tāla āvarta end (display only)
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Just-intonation ratios used by the player.
-// Keep svaras that occupy the same curriculum pitch position at the same ratio:
-// R2 = G1, R3 = G2, D2 = N1, and D3 = N2.
-// These are a consistent chosen JI mapping, not equal-tempered frequencies.
-const JI: Record<string, number> = {
-  'S': 1,
-  'R1': 256/243, 'R2': 9/8,    'R3': 32/27,
-  'G1': 9/8,     'G2': 32/27,  'G3': 81/64,
-  'M1': 4/3,     'M2': 729/512,
-  'P': 3/2,
-  'D1': 128/81,  'D2': 5/3,    'D3': 16/9,
-  'N1': 5/3,     'N2': 16/9,   'N3': 15/8,
-}
+// Svara ratios come from the single tuning registry (music/tuning.ts), so the
+// Rāga Library, Janya practice and downloads all play identical pitches.
+const JI: Record<string, number> = Object.fromEntries(
+  Object.values(SVARA_REGISTRY).map(def => [def.id, def.defaultJustRatio.multiplier]),
+)
 
 
 const SVARA_INFO: Record<string, { name: string; meaning: string; colour: string }> = {
@@ -63,7 +64,7 @@ const SVARA_INFO: Record<string, { name: string; meaning: string; colour: string
   'R3': { name: 'Ri3 — Ṛṣabha',   meaning: 'Augmented 2nd · Ṣaṭśruti',               colour: '#fbbf24' },
   'G1': { name: 'Ga1 — Gāndhāra', meaning: 'Shares pitch position with R2',         colour: '#a3e635' },
   'G2': { name: 'Ga2 — Gāndhāra', meaning: 'Shares pitch position with R3',             colour: '#4ade80' },
-  'G3': { name: 'Ga3 — Gāndhāra', meaning: 'Pythagorean major 3rd · Antara',           colour: '#34d399' },
+  'G3': { name: 'Ga3 — Gāndhāra', meaning: 'Pure major 3rd · Antara',           colour: '#34d399' },
   'M1': { name: 'Ma1 — Madhyama', meaning: 'Perfect fourth · Śuddha',                  colour: '#22d3ee' },
   'M2': { name: 'Ma2 — Madhyama', meaning: 'Augmented fourth · Prati/Tīvra',           colour: '#38bdf8' },
   'P' : { name: 'Pa — Pañcama',   meaning: 'Perfect fifth — immovable svara',          colour: '#818cf8' },
@@ -141,6 +142,8 @@ interface NoteEvent {
   token: string
   isRest: boolean
   displayIdx: number
+  /** A phrase separation (-) follows this svara: it lifts off slightly; no time is added. */
+  breathAfter?: boolean
 }
 
 function parseToEvents(noteStr: string, noteInfoMap: Record<string, NoteInfo>): NoteEvent[] {
@@ -158,8 +161,9 @@ function parseToEvents(noteStr: string, noteInfoMap: Record<string, NoteInfo>): 
       continue
     }
     if (tok === '-') {
-      events.push({ noteInfo: null, durationMult: 0.5, token: '-', isRest: true, displayIdx: i })
-      lastNoteIdx = events.length - 1
+      // Phrase separation, not a rest: it takes no time (karnATik Beginners' Lessons
+      // Notation, p. 3). The svara before it lifts off slightly so the split is heard.
+      if (lastNoteIdx >= 0) events[lastNoteIdx].breathAfter = true
       continue
     }
     let durationMult = 1
@@ -184,160 +188,163 @@ function parseToEvents(noteStr: string, noteInfoMap: Record<string, NoteInfo>): 
   return events
 }
 
-export function synthNoteJI(
-  tonicHz: number, ratio: number, prevRatio: number | null,
-  durationMult: number, beatSec: number, instrument: string,
-  volume: number, startTime: number
-): () => void {
-  const ctx = getAudioContext()
-  const sources = new Set<AudioScheduledSourceNode>()
-  const trackSource = <T extends AudioScheduledSourceNode>(source: T): T => {
-    sources.add(source)
-    source.addEventListener('ended', () => sources.delete(source), { once: true })
-    return source
-  }
-  const hz = tonicHz * ratio
-  const dur = beatSec * durationMult
-  const isHeld = durationMult >= 2 && dur >= 0.15
-  const hasGlide = prevRatio !== null && Math.abs(prevRatio - ratio) > 0.001
-
-  const masterGain = ctx.createGain()
-  masterGain.connect(ctx.destination)
-  masterGain.gain.setValueAtTime(0, startTime)
-
-  let attack = 0.05, decay = 0.04, sustain = 0.85, release = 0.08
-  switch (instrument) {
-    case 'voice':     attack = 0.10; decay = 0.06; sustain = 0.82; release = 0.18; break
-    case 'veena':     attack = 0.008; decay = 0.12; sustain = 0.55; release = 0.20; break
-    case 'violin':    attack = 0.09; decay = 0.08; sustain = 0.90; release = 0.20; break
-    case 'flute':     attack = 0.11; decay = 0.03; sustain = 0.94; release = 0.13; break
-    case 'sitar':     attack = 0.004; decay = 0.10; sustain = 0.40; release = 0.15; break
-    case 'harmonium': attack = 0.015; decay = 0.03; sustain = 0.96; release = 0.04; break
-    case 'nadaswaram':attack = 0.025; decay = 0.06; sustain = 0.86; release = 0.12; break
-  }
-
-  type HarmonicDef = [number, number, OscillatorType]
-  const harmonics: HarmonicDef[] = getHarmonics(instrument)
-  const peak = volume * 0.8 / harmonics.reduce((sum, [, amplitude]) => sum + amplitude, 0)
-  // Keep the envelope ordered and within the note, even at fast practice speeds.
-  const envelopeScale = Math.min(1, dur / (attack + decay + release))
-  attack *= envelopeScale
-  decay *= envelopeScale
-  release *= envelopeScale
-  masterGain.gain.linearRampToValueAtTime(peak, startTime + attack)
-  masterGain.gain.linearRampToValueAtTime(peak * sustain, startTime + attack + decay)
-  const holdEnd = startTime + Math.max(attack + decay, dur - release)
-  masterGain.gain.setValueAtTime(peak * sustain, holdEnd)
-  masterGain.gain.linearRampToValueAtTime(0, startTime + dur)
-
-  harmonics.forEach(([partialRatio, amp, wavetype]) => {
-    const osc = trackSource(ctx.createOscillator())
-    osc.type = wavetype
-    const partialHz = hz * partialRatio
-    if (hasGlide && partialRatio === 1) {
-      const fromHz = tonicHz * prevRatio! * partialRatio
-      const glideTime = Math.min(beatSec * 0.12, 0.07)
-      osc.frequency.setValueAtTime(fromHz, startTime)
-      osc.frequency.linearRampToValueAtTime(partialHz, startTime + glideTime)
-    } else {
-      osc.frequency.setValueAtTime(partialHz, startTime)
+/**
+ * Start position (in note slots) of every displayed token, mirroring
+ * parseToEvents: a note and each of its ',' holds take one slot; '-' (phrase
+ * separation) and bar lines take none (null).
+ */
+function noteSlotStarts(noteStr: string, noteInfoMap: Record<string, NoteInfo>): (number | null)[] {
+  const tokens = noteStr.trim().split(/\s+/).filter(Boolean)
+  const slots: (number | null)[] = tokens.map(() => null)
+  let cursor = 0
+  for (const ev of parseToEvents(noteStr, noteInfoMap)) {
+    slots[ev.displayIdx] = cursor
+    if (ev.token !== '-') {
+      let extra = 1
+      for (let t = ev.displayIdx + 1; t < tokens.length && extra < ev.durationMult; t++) {
+        if (tokens[t] === ',') slots[t] = cursor + extra++
+        else if (tokens[t] !== '|' && tokens[t] !== '||') break
+      }
     }
-    const hGain = ctx.createGain()
-    hGain.gain.value = amp
-    osc.connect(hGain); hGain.connect(masterGain)
-    osc.start(startTime); osc.stop(startTime + dur + 0.1)
-    if (isHeld && partialRatio <= 2) {
-      const lfo = trackSource(ctx.createOscillator())
-      const lfoGain = ctx.createGain()
-      lfo.type = 'sine'
-      const kampitaRate = instrument === 'voice' ? 5.5 : instrument === 'violin' ? 6.5 : 5.8
-      const kampitaDepth = partialHz * (instrument === 'voice' ? 0.012 : 0.009)
-      lfo.frequency.value = kampitaRate
-      const kampitaDelay = Math.min(dur * 0.15, 0.12)
-      lfoGain.gain.setValueAtTime(0, startTime)
-      lfoGain.gain.linearRampToValueAtTime(kampitaDepth, startTime + kampitaDelay + 0.05)
-      lfoGain.gain.setValueAtTime(kampitaDepth, startTime + dur - 0.06)
-      lfoGain.gain.linearRampToValueAtTime(0, startTime + dur)
-      lfo.connect(lfoGain); lfoGain.connect(osc.frequency)
-      lfo.start(startTime); lfo.stop(startTime + dur + 0.1)
+    cursor += ev.durationMult
+  }
+  return slots
+}
+
+export function synthNoteJI(
+  tonicHz: number, ratio: number, _prevRatio: number | null,
+  durationMult: number, beatSec: number, instrument: string,
+  volume: number, startTime: number, ringOutSeconds = 0, pulseSeconds = 0,
+): () => void {
+  // _prevRatio is kept for call-site compatibility. Plain svaras no longer
+  // slide in from the previous note; gamakas belong to the Gamaka engine.
+  const note = playInstrumentNote({
+    ctx: getAudioContext(),
+    hz: tonicHz * ratio,
+    startTime,
+    duration: beatSec * durationMult,
+    instrument,
+    volume,
+    steady: isSteadySvaraRatio(ratio),
+    kampita: durationMult >= 2,
+    ringOutSeconds,
+    pulseSeconds,
+  })
+  return () => note.stop()
+}
+
+function buildDisplayMap(
+  noteStr: string,
+  nim: Record<string, NoteInfo>
+): (number | null)[] {
+  const rawTokens = noteStr.trim().split(/\s+/).filter(Boolean)
+  const events = parseToEvents(noteStr, nim)
+  const evMap: (number | null)[] = Array(rawTokens.length).fill(null)
+
+  // Map each actual note/rest event to its original token position.
+  events.forEach((ev, idx) => {
+    if (ev.displayIdx >= 0 && ev.displayIdx < rawTokens.length) {
+      evMap[ev.displayIdx] = idx
     }
   })
 
-  if (instrument === 'flute') {
-    const noiseDur = 0.08
-    const noiseLen = Math.ceil(ctx.sampleRate * noiseDur)
-    const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate)
-    const d = noiseBuf.getChannelData(0)
-    for (let j = 0; j < noiseLen; j++) d[j] = (Math.random() * 2 - 1)
-    const ns = trackSource(ctx.createBufferSource()); ns.buffer = noiseBuf
-    const nf = ctx.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = hz * 1.4; nf.Q.value = 4
-    const ng = ctx.createGain()
-    ng.gain.setValueAtTime(volume * 0.12, startTime)
-    ng.gain.exponentialRampToValueAtTime(0.0001, startTime + noiseDur)
-    ns.connect(nf); nf.connect(ng); ng.connect(ctx.destination)
-    ns.start(startTime); ns.stop(startTime + noiseDur + 0.01)
+  // Hold markers belong to the preceding note, even when a tala
+  // separator occurs between that note and its continuation marker.
+  let previousEvent: number | null = null
+
+  for (let i = 0; i < rawTokens.length; i++) {
+    const tok = rawTokens[i]
+
+    if (tok === '|' || tok === '||') {
+      continue
+    }
+
+    if (tok === ',') {
+      evMap[i] = previousEvent
+      continue
+    }
+
+    if (evMap[i] !== null) {
+      previousEvent = evMap[i]
+    }
   }
 
-  if (instrument === 'veena') {
-    const buzz = trackSource(ctx.createOscillator()); buzz.type = 'triangle'
-    buzz.frequency.value = hz * 6.97
-    const bg = ctx.createGain()
-    bg.gain.setValueAtTime(volume * 0.035, startTime)
-    bg.gain.exponentialRampToValueAtTime(0.0001, startTime + Math.min(dur * 0.6, 0.35))
-    buzz.connect(bg); bg.connect(ctx.destination)
-    buzz.start(startTime); buzz.stop(startTime + 0.4)
-  }
-
-  return () => {
-    for (const source of sources) source.stop(ctx.currentTime)
-    sources.clear()
-  }
-}
-
-function getHarmonics(instrument: string): [number, number, OscillatorType][] {
-  switch (instrument) {
-    case 'voice':      return [[1,1,'sine'],[2,0.30,'sine'],[3,0.12,'sine'],[4,0.05,'sine']]
-    case 'veena':      return [[1,1,'sawtooth'],[2,0.55,'sine'],[3,0.30,'sine'],[4,0.15,'sine'],[5,0.07,'sine'],[6,0.03,'sine']]
-    case 'violin':     return [[1,1,'sawtooth'],[2,0.60,'sawtooth'],[3,0.40,'sine'],[4,0.20,'sine'],[5,0.10,'sine']]
-    case 'flute':      return [[1,1,'sine'],[2,0.20,'sine'],[3,0.05,'sine']]
-    case 'sitar':      return [[1,1,'sawtooth'],[2,0.70,'sine'],[3,0.50,'sine'],[4,0.32,'sine'],[5,0.18,'sine'],[6,0.09,'sine'],[7,0.04,'sine']]
-    case 'harmonium':  return [[1,1,'square'],[2,0.48,'square'],[3,0.25,'sawtooth'],[4,0.13,'square'],[5,0.06,'sine']]
-    case 'piano':      return [[1,1,'triangle'],[2,0.52,'sine'],[3,0.24,'triangle'],[4,0.12,'sine'],[5,0.045,'sine']]
-    case 'nadaswaram': return [[1,1,'sawtooth'],[2,0.72,'sine'],[3,0.50,'sine'],[4,0.28,'sine'],[5,0.14,'sine'],[6,0.06,'sine']]
-    case 'sarangi':    return [[1,1,'sawtooth'],[2,0.62,'sawtooth'],[3,0.42,'triangle'],[4,0.22,'sine'],[5,0.12,'sine'],[6,0.05,'sine']]
-    default:           return [[1,1,'sine'],[2,0.25,'sine']]
-  }
+  return evMap
 }
 
 function scheduleSequence(
   events: NoteEvent[], tonicHz: number, beatSec: number,
   instrument: string, volume: number,
-  onNote: (idx: number) => void, onDone: () => void,
-  onClock: (clock: PracticeClock) => void
+  onNote: (idx: number) => void, onDone: (endAt: number) => void,
+  onClock: (clock: PracticeClock) => void,
+  requestedStartAt?: number,
+  finalRingOutSeconds = 0,
+  pulseSeconds = 0,
+  /** The phrase's last svara lifts off this many seconds early (a breath before the next phrase). */
+  finalBreathSeconds = 0,
 ): () => void {
   const ctx = getAudioContext()
   let cancelled = false
-  const startAt = ctx.currentTime + 0.06
+  // Start on the audio clock (sample-accurate) when a start time is given, so
+  // the ārohaṇa → avarohaṇa pause does not depend on screen-refresh timers.
+  const startAt = Math.max(ctx.currentTime + 0.06, requestedStartAt ?? 0)
+  let lastNoteIdx = -1
+  events.forEach((ev, i) => { if (!ev.isRest && ev.noteInfo) lastNoteIdx = i })
   let cursor = startAt
   let prevRatio: number | null = null
   const eventStarts: Array<{ idx: number; at: number }> = []
   const cancelNotes: (() => void)[] = []
 
+  const pending: { ev: NoteEvent; i: number; at: number }[] = []
   events.forEach((ev, i) => {
     eventStarts.push({ idx: i, at: cursor })
-    if (!ev.isRest && ev.noteInfo) {
-      cancelNotes.push(synthNoteJI(tonicHz, ev.noteInfo.ratio, prevRatio, ev.durationMult, beatSec, instrument, volume, cursor))
-      prevRatio = ev.noteInfo.ratio
-    }
+    if (!ev.isRest && ev.noteInfo) pending.push({ ev, i, at: cursor })
     cursor += beatSec * ev.durationMult
   })
+  // Create each note's audio nodes shortly before it sounds instead of all at
+  // once: a long alankāram has hundreds of svaras, and building them together
+  // froze the page for most of a second when Play was pressed.
+  let nextToSynth = 0
+  let pumpTimer = 0
+  const pump = () => {
+    if (cancelled) return
+    const horizon = ctx.currentTime + (document.hidden ? 3 : 0.6)
+    while (nextToSynth < pending.length && pending[nextToSynth].at < horizon) {
+      const { ev, i, at } = pending[nextToSynth++]
+      if (!ev.noteInfo) continue
+      const breath = i === lastNoteIdx ? Math.min(finalBreathSeconds, beatSec * ev.durationMult * 0.6)
+        : ev.breathAfter ? phraseBreathSeconds(beatSec * ev.durationMult) : 0
+      cancelNotes.push(synthNoteJI(tonicHz, ev.noteInfo.ratio, prevRatio, ev.durationMult - breath / beatSec, beatSec, instrument, volume, at,
+        i === lastNoteIdx ? finalRingOutSeconds : 0, pulseSeconds))
+      prevRatio = ev.noteInfo.ratio
+    }
+    if (nextToSynth < pending.length) pumpTimer = window.setTimeout(pump, 120)
+  }
+  pump()
 
   onClock({ startAt, endAt: cursor })
   let raf = 0
+  let timer = 0
   let next = 0
   let lastIdx = -1
+  let finished = false
+  const finish = () => {
+    if (finished || cancelled) return
+    finished = true
+    if (raf) cancelAnimationFrame(raf)
+    if (timer) window.clearTimeout(timer)
+    onDone(cursor)
+  }
+  // Screen-refresh ticks stop while the tab is in the background, so a timer on
+  // the audio clock also completes the sequence (Loop / Play All keep going).
+  const watchdog = () => {
+    if (cancelled || finished) return
+    if (ctx.currentTime >= cursor + 0.12) { finish(); return }
+    timer = window.setTimeout(watchdog, Math.max(50, (cursor + 0.12 - ctx.currentTime) * 1000))
+  }
+  timer = window.setTimeout(watchdog, Math.max(50, (cursor + 0.12 - ctx.currentTime) * 1000))
   const tick = () => {
-    if (cancelled) return
+    if (cancelled || finished) return
     const now = getAudioOutputTime(ctx)
     while (next < eventStarts.length && eventStarts[next].at <= now) {
       if (eventStarts[next].idx !== lastIdx) {
@@ -351,7 +358,7 @@ function scheduleSequence(
       onNote(-1)
     }
     if (now >= cursor + 0.12) {
-      onDone()
+      finish()
       return
     }
     raf = requestAnimationFrame(tick)
@@ -360,15 +367,21 @@ function scheduleSequence(
   return () => {
     cancelled = true
     if (raf) cancelAnimationFrame(raf)
+    if (timer) window.clearTimeout(timer)
+    if (pumpTimer) window.clearTimeout(pumpTimer)
     cancelNotes.forEach(cancel => cancel())
   }
 }
 
-const SPEEDS = [
-  { label: '1×', mult: 1, desc: '1 note per beat' },
-  { label: '2×', mult: 2, desc: '2 notes per beat' },
-  { label: '3×', mult: 3, desc: '3 notes per beat' },
-]
+// Three kālams in chaturaśra nadai: 1, 2 and 4 svaras per akshara.
+const SPEEDS = KALAMS.map(kalam => ({ label: kalam.short, mult: kalam.notesPerBeat, desc: `${kalam.label}: ${kalam.desc}` }))
+
+const ADI_TALA: Tala = TALAS.find(item => item.id === 'adi') ?? TALAS[0]
+/** The tāla an exercise is written in (from the curriculum), defaulting to Ādi. */
+function exerciseTalaOf(ex: { tala?: string; label?: string }): Tala {
+  return talaFromCurriculum(ex.tala, ex.label) ?? ADI_TALA
+}
+const slotCount = (events: NoteEvent[]) => events.reduce((sum, ev) => sum + ev.durationMult, 0)
 
 type TabKey = 'sarali' | 'janta' | 'dhaatu' | 'mel' | 'kil' | 'alankara'
 
@@ -400,6 +413,7 @@ const EXERCISES: Record<TabKey, { label: string; aro: string; avro: string; aroS
 }
 
 type PlayMode = 'aro' | 'avro' | 'both'
+type RagaExportExercise = Pick<PlayerExercise, 'label' | 'aro' | 'avro' | 'tala'>
 
 function tokenColour(tok: string): string {
   if (tok === '|' || tok === '||') return 'rgba(255,255,255,0.18)'
@@ -415,6 +429,171 @@ function tokenColour(tok: string): string {
 // ─────────────────────────────────────────────────────────────────────────────
 // COMPONENT
 // ─────────────────────────────────────────────────────────────────────────────
+interface RagaExerciseCardProps {
+  ex: { label: string; aro: string; avro: string; tala?: string }
+  idx: number
+  nim: Record<string, NoteInfo>
+  playMode: PlayMode
+  speedIdx: number
+  /** Chosen practice tāla, or null to use the lesson's own tāla. */
+  talaOverride: Tala | null
+  /** Optional silent akshara between phrases (practice aid). */
+  silentAkshara: boolean
+  guideVisible: boolean
+  isPlaying: boolean
+  activeEvIdx: { phase: 'aro' | 'avro'; evIdx: number } | null
+  playPhase: 'aro' | 'avro' | null
+  playRep: number
+  practiceClock: PracticeClock | null
+  bpm: number
+  exportFormat: LessonExportFormat
+  downloadDisabled: boolean
+  exportingThis: boolean
+  exportBusy: boolean
+  onPlay: (idx: number) => void
+  onDownload: (ex: RagaExportExercise, idx: number) => void
+}
+
+/**
+ * One exercise card. Memoised: while an exercise plays, only its own card
+ * re-renders on each svara, so the page stays responsive on phones.
+ */
+const RagaExerciseCard = memo(function RagaExerciseCard({
+  ex, idx, nim, playMode, speedIdx, talaOverride, silentAkshara, guideVisible, isPlaying, activeEvIdx, playPhase, playRep,
+  practiceClock, bpm, exportFormat, downloadDisabled, exportingThis, exportBusy, onPlay, onDownload,
+}: RagaExerciseCardProps) {
+  const derived = useMemo(() => {
+    const aroTokens = ex.aro.trim().split(/\s+/).filter(Boolean)
+    const avroTokens = ex.avro.trim().split(/\s+/).filter(Boolean)
+    const aroEvents = parseToEvents(ex.aro, nim)
+    const avroEvents = parseToEvents(ex.avro, nim)
+    const showAro = playMode === 'both' || playMode === 'aro'
+    const showAvro = playMode === 'both' || playMode === 'avro'
+    const exTala = exerciseTalaOf(ex)
+    const practiceTala = talaOverride ?? exTala
+    const speedMult = SPEEDS[speedIdx].mult
+    // Lay the exercise out in the practice tāla exactly as playback does, so the
+    // marks continue through the round (2nd/3rd kālam) and restart on sam after a pause.
+    const shownPhases = ([showAro && aroEvents.length ? 'aro' : null, showAvro && avroEvents.length ? 'avro' : null]
+      .filter(Boolean)) as ('aro' | 'avro')[]
+    const flow = planPracticeFlow(shownPhases.map(phase => slotCount(phase === 'aro' ? aroEvents : avroEvents)),
+      speedMult, practiceTala.beats, { pauseBeats: PHRASE_PAUSE_BEATS, fillRound: true, silentAksharas: silentAkshara ? 1 : 0 })
+    return {
+      aroGroups: groupNotationTokens(aroTokens), avroGroups: groupNotationTokens(avroTokens),
+      aroEvMap: buildDisplayMap(ex.aro, nim), avroEvMap: buildDisplayMap(ex.avro, nim),
+      aroEvents, avroEvents, showAro, showAvro, exTala, practiceTala, speedMult, shownPhases, flow,
+      aroSlots: noteSlotStarts(ex.aro, nim), avroSlots: noteSlotStarts(ex.avro, nim),
+      noteCount: aroEvents.filter(e => !e.isRest).length,
+    }
+  }, [ex, nim, playMode, speedIdx, talaOverride, silentAkshara])
+  const { aroGroups, avroGroups, aroEvMap, avroEvMap, aroEvents, avroEvents, showAro, showAvro, exTala, practiceTala, speedMult, shownPhases, flow, noteCount } = derived
+  const rep = isPlaying ? playRep : 0
+  const marks = useMemo(() => {
+    if (!guideVisible) return { aro: [] as (KriyaMarkInfo | null)[], avro: [] as (KriyaMarkInfo | null)[] }
+    const offsetSlots = (phase: 'aro' | 'avro') => {
+      const placed = flow.phrases.find(item => shownPhases[item.phraseIndex] === phase && item.repetition === rep)
+      return placed ? (placed.startBeat - placed.countOriginBeat) * speedMult : 0
+    }
+    const shift = (slots: (number | null)[], phase: 'aro' | 'avro') => {
+      const offset = offsetSlots(phase)
+      return kriyaMarksForSlots(slots.map(slot => slot === null ? null : slot + offset), speedMult, practiceTala)
+    }
+    return { aro: shift(derived.aroSlots, 'aro'), avro: shift(derived.avroSlots, 'avro') }
+  }, [derived, guideVisible, rep, flow, shownPhases, speedMult, practiceTala])
+  const aroMarks = marks.aro
+  const avroMarks = marks.avro
+
+            return (
+              <div key={idx} data-exercise-idx={idx} className="raga-exercise-card" style={{ display: 'block', flex: '0 0 auto', width: '100%', height: 'auto', minHeight: 0, minWidth: 0, background: 'var(--surface)', borderRadius: 'var(--radius)', padding: '14px', border: isPlaying ? '1px solid var(--accent)' : '1px solid var(--border)', transition: 'border-color 0.2s' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-2)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', minWidth: 0 }}>
+                    <span style={{ fontSize: '0.6rem', color: 'var(--text-faint)', fontFamily: 'monospace', background: 'var(--surface2)', padding: '1px 5px', borderRadius: 3 }}>{idx + 1}</span>
+                    <h4 style={{ fontSize: '0.85rem', fontWeight: 600, color: isPlaying ? 'var(--accent)' : 'var(--text)', margin: 0 }}>{ex.label}</h4>
+                    <button
+                      type="button"
+                      aria-label={`Download ${ex.label} as ${exportFormat.toUpperCase()}`}
+                      title={`Download ${ex.label} as ${exportFormat.toUpperCase()}`}
+                      disabled={downloadDisabled}
+                      onClick={() => onDownload(ex, idx)}
+                      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, padding: 0, borderRadius: 99, border: '1px solid var(--border)', color: 'var(--accent)', background: 'var(--surface2)', cursor: exportBusy ? 'wait' : 'pointer', opacity: exportBusy ? 0.65 : 1, flexShrink: 0 }}
+                    >
+                      {exportingThis ? '…' : <Download size={14} aria-hidden="true" />}
+                    </button>
+                    <span style={{ fontSize: '0.6rem', color: 'var(--text-faint)' }}>{noteCount} notes</span>
+                  </div>
+                  <div className="raga-tala-line" style={{ flexBasis: '100%', order: 3, fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                    {practiceTala.name} · {practiceTala.beats} aksharas{talaOverride ? ` (lesson: ${exTala.name})` : ''} · {SPEEDS[speedIdx].desc}
+                    {flow.repetitions > 1 && <strong style={{ color: 'var(--accent)' }}> · sung {flow.repetitions}× ({flow.repetitions} āvṛttis) to complete the tāla round{isPlaying ? ` · āvṛtti ${playRep + 1} of ${flow.repetitions}` : ''}</strong>}
+                  </div>
+                  <button onClick={() => onPlay(idx)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 14px', borderRadius: 99, fontSize: '0.75rem', fontWeight: 600, border: `1px solid ${isPlaying ? 'var(--red)' : 'var(--accent)'}`, color: isPlaying ? 'var(--red)' : 'var(--accent)', background: isPlaying ? 'rgba(248,113,113,0.08)' : 'transparent', cursor: 'pointer' }}>
+                    {isPlaying ? '⏹ Stop' : '▶ Play'}
+                  </button>
+                </div>
+
+                {isPlaying && <LiveHandGuide visible={guideVisible} clock={practiceClock} bpm={bpm} tala={practiceTala} />}
+
+                {showAro && (
+                  <div className="raga-note-line" style={{ marginBottom: showAvro ? 'var(--space-1)' : 0, lineHeight: 2.0, minWidth: 0 }}>
+                    <span style={{ fontSize: '0.58rem', color: '#86efac', opacity: 0.8, marginRight: 6, fontWeight: 700 }}>↑</span>
+                    {aroGroups.map((group, gi) => (
+                      <span className="raga-phrase-group" key={`aro-group-${gi}`}>
+                        {group.map(({ tok, ti }) => {
+                      const evIdx = aroEvMap[ti]
+                      const isTala = tok === '|' || tok === '||'
+                      const isHold = tok === ','
+                      const isActive = isPlaying && playPhase === 'aro' && activeEvIdx?.phase === 'aro'
+                        && evIdx !== null && activeEvIdx.evIdx === evIdx && !aroEvents[evIdx]?.isRest
+                      const col = isActive ? '#172421' : (isTala ? '#8A8175' : '#263D3A')
+                      const activeInfo = isActive && evIdx !== null ? aroEvents[evIdx]?.noteInfo : null
+                      const activeBg = activeInfo ? (SVARA_INFO[activeInfo.svaraKey]?.colour ?? 'var(--accent)') : 'var(--accent)'
+                      const mark = aroMarks[ti] ?? null
+                      return (
+                        <span key={ti} className="raga-note-cell" style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', padding: isTala ? '0 3px' : '0 1px', marginRight: 2, background: 'transparent', opacity: isTala ? 0.35 : 1 }}>
+                          <b style={{ display: 'inline-block', fontFamily: 'monospace', fontSize: '0.98rem', padding: isTala ? 0 : '3px 6px', borderRadius: 4, background: isActive ? activeBg : 'transparent', color: col, fontWeight: isActive ? 800 : isTala ? 300 : 400, transition: 'background 0.05s' }}>
+                            {isHold ? '—' : (isActive && activeInfo ? activeInfo.svaraKey : tok)}
+                          </b>
+                          {guideVisible && !isTala && <KriyaMark mark={mark} active={isActive && !!mark} />}
+                        </span>
+                      )
+                        })}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {showAvro && (
+                  <div className="raga-note-line" style={{ lineHeight: 2.0, minWidth: 0 }}>
+                    <span style={{ fontSize: '0.58rem', color: '#c4b5fd', opacity: 0.8, marginRight: 6, fontWeight: 700 }}>↓</span>
+                    {avroGroups.map((group, gi) => (
+                      <span className="raga-phrase-group" key={`avro-group-${gi}`}>
+                        {group.map(({ tok, ti }) => {
+                      const evIdx = avroEvMap[ti]
+                      const isTala = tok === '|' || tok === '||'
+                      const isHold = tok === ','
+                      const isActive = isPlaying && playPhase === 'avro' && activeEvIdx?.phase === 'avro'
+                        && evIdx !== null && activeEvIdx.evIdx === evIdx && !avroEvents[evIdx]?.isRest
+                      const col = isActive ? '#172421' : (isTala ? '#8A8175' : '#263D3A')
+                      const activeInfo = isActive && evIdx !== null ? avroEvents[evIdx]?.noteInfo : null
+                      const activeBg = activeInfo ? (SVARA_INFO[activeInfo.svaraKey]?.colour ?? '#c4b5fd') : '#c4b5fd'
+                      const mark = avroMarks[ti] ?? null
+                      return (
+                        <span key={ti} className="raga-note-cell" style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', padding: isTala ? '0 3px' : '0 1px', marginRight: 2, background: 'transparent', opacity: isTala ? 0.35 : 1 }}>
+                          <b style={{ display: 'inline-block', fontFamily: 'monospace', fontSize: '0.98rem', padding: isTala ? 0 : '3px 6px', borderRadius: 4, background: isActive ? activeBg : 'transparent', color: col, fontWeight: isActive ? 800 : isTala ? 300 : 400, transition: 'background 0.05s' }}>
+                            {isHold ? '—' : (isActive && activeInfo ? activeInfo.svaraKey : tok)}
+                          </b>
+                          {guideVisible && !isTala && <KriyaMark mark={mark} active={isActive && !!mark} />}
+                        </span>
+                      )
+                        })}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+})
+
 export default function RagaLibrary({ settingsContainer, initialMelakarta = 15 }: { settingsContainer?: HTMLDivElement | null; initialMelakarta?: number }) {
   const { settings } = useAppStore()
   const [search, setSearch] = useState('')
@@ -426,9 +605,11 @@ export default function RagaLibrary({ settingsContainer, initialMelakarta = 15 }
   })
   const [curriculumExercises, setCurriculumExercises] =
   useState<Partial<Record<TabKey, PlayerExercise[]>>>({})
+  const [loadedCurriculumNumber, setLoadedCurriculumNumber] = useState<number | null>(null)
   
 useEffect(() => {
   let cancelled = false
+  setLoadedCurriculumNumber(null)
 
   async function loadSelectedCurriculum() {
     try {
@@ -454,12 +635,14 @@ useEffect(() => {
 
       if (!cancelled) {
         setCurriculumExercises(loaded)
+        setLoadedCurriculumNumber(selectedRaga.number)
       }
     } catch (error) {
       console.error('Failed to load raga curriculum:', error)
 
       if (!cancelled) {
         setCurriculumExercises({})
+        setLoadedCurriculumNumber(null)
       }
     }
   }
@@ -480,11 +663,28 @@ useEffect(() => {
   const [playingIdx, setPlayingIdx] = useState(-1)
   const [scalePlaying, setScalePlaying] = useState(false)
   const [scalePlayError, setScalePlayError] = useState('')
+  const [exportFormat, setExportFormat] = useState<LessonExportFormat>('wav')
+  const [exportingKey, setExportingKey] = useState<string | null>(null)
+  const [exportStatus, setExportStatus] = useState('')
+  const [exportError, setExportError] = useState('')
   const [activeEvIdx, setActiveEvIdx] = useState<{ phase: 'aro' | 'avro'; evIdx: number } | null>(null)
   const [playPhase, setPlayPhase] = useState<'aro' | 'avro' | null>(null)
+  // Which āvṛtti (repetition) of the exercise is sounding (3rd kālam sings it twice per round).
+  const [playRep, setPlayRep] = useState(0)
   const [selectedExercise, setSelectedExercise] = useState<{ tab: TabKey; idx: number } | null>(null)
   // ── Mobile master-detail: showList=true → show rāga list, false → show detail
   const [showList, setShowList] = useState(true)
+  // ── Desktop: optionally hide the rāga list to give exercises more room
+  const [listHidden, setListHidden] = useState(() => { try { return window.localStorage.getItem('nada.ragaListHidden') === '1' } catch { return false } })
+  useEffect(() => { try { window.localStorage.setItem('nada.ragaListHidden', listHidden ? '1' : '0') } catch { /* ignore */ } }, [listHidden])
+  const handGuide = useHandGuide()
+  const exerciseGridRef = useRef<HTMLDivElement | null>(null)
+  // Keep the exercise that is playing in view (e.g. during Play All).
+  useEffect(() => {
+    if (playingIdx < 0) return
+    const card = exerciseGridRef.current?.querySelector<HTMLElement>(`[data-exercise-idx="${playingIdx}"]`)
+    card?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [playingIdx, tab])
 
   // ── Reactive isMobile — updates on window resize (breakpoint 900px covers phones + tablets)
   const [isMobile, setIsMobile] = useState(
@@ -515,7 +715,57 @@ useEffect(() => {
   })
 
   const exercises = curriculumExercises[tab] ?? EXERCISES[tab]
-  const noteInfoMap = buildNoteInfoMap(selectedRaga)
+  const noteInfoMap = useMemo(() => buildNoteInfoMap(selectedRaga), [selectedRaga])
+  const ragaExerciseCount = TABS.reduce((count, item) => count + (curriculumExercises[item.id]?.length ?? 0), 0)
+
+  const exportExercises = async (
+    key: string,
+    title: string,
+    items: { tab: TabKey; exercise: RagaExportExercise }[],
+  ) => {
+    if (exportingKey) return
+    if (loadedCurriculumNumber !== selectedRaga.number) {
+      setExportError('Wait for this rāga’s full curriculum to load before downloading.')
+      return
+    }
+    setExportingKey(key)
+    setExportError('')
+    setExportStatus(`Preparing ${title}…`)
+    try {
+      const segments = items.map(({ tab: itemTab, exercise }) => {
+        const category = TABS.find(item => item.id === itemTab)
+        const phrases = [exercise.aro, exercise.avro].filter(Boolean)
+        const notation = [
+          ...(exercise.aro ? [`Ārohaṇa: ${exercise.aro}`] : []),
+          ...(exercise.avro ? [`Avarohaṇa: ${exercise.avro}`] : []),
+        ]
+        return buildRagaExportSegment(
+          `${category?.label ?? itemTab} · ${exercise.label}`,
+          phrases,
+          notation,
+          selectedRaga.number,
+          settings.bpm,
+          settings.tonicHz,
+          'solfa',
+          handGuide.talaFor(exerciseTalaOf(exercise)).beats,
+          handGuide.silentAkshara ? 1 : 0,
+        )
+      })
+      await exportLessonSequence(
+        `Melakarta ${selectedRaga.number} ${selectedRaga.name} ${title}`,
+        segments,
+        settings,
+        exportFormat,
+        setExportStatus,
+      )
+      setExportStatus(`${title} saved as ${exportFormat.toUpperCase()}.`)
+    } catch (reason) {
+      setExportStatus('')
+      setExportError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setExportingKey(null)
+    }
+  };
 
   // Identify the exact swarasthāna for the currently sounding exercise event.
   const getActiveNoteInfo = (): { info: NoteInfo; svaraInfo: typeof SVARA_INFO[string] } | null => {
@@ -562,6 +812,71 @@ useEffect(() => {
     }
   }, [stopCurrent, isMobile])
 
+  /**
+   * Play phrases (ārohaṇa / avarohaṇa) laid out in the exercise's tāla:
+   * 2nd and 3rd kālam continue in the same round, the exercise repeats until
+   * it ends on sam (3rd kālam: two āvṛttis per Ādi round), and the breathing
+   * pause comes only where a phrase completes a round. All phrases are
+   * scheduled on the audio clock at once so there is never a gap mid-round.
+   */
+  const playFlow = useCallback((
+    phases: { phase: 'aro' | 'avro'; events: NoteEvent[] }[],
+    tala: Tala,
+    playbackVersion: number,
+    onFinished: () => void,
+  ) => {
+    const ctx = getAudioContext()
+    const notesPerBeat = SPEEDS[speedIdx].mult
+    const masterBeat = 60 / settings.bpm
+    const slotSec = masterBeat / notesPerBeat
+    const flow = planPracticeFlow(phases.map(item => slotCount(item.events)), notesPerBeat, tala.beats,
+      { pauseBeats: PHRASE_PAUSE_BEATS, fillRound: true, silentAksharas: handGuide.silentAkshara ? 1 : 0 })
+    const t0 = ctx.currentTime + 0.08
+    const flowEnd = t0 + flow.totalBeats * masterBeat
+    const origins = Array.from(new Set(flow.phrases.map(item => item.countOriginBeat))).map(beat => t0 + beat * masterBeat)
+    setPracticeClock({ startAt: t0, endAt: t0 + flow.totalBeats * masterBeat, phraseStarts: origins })
+    const cancels: (() => void)[] = []
+    flow.phrases.forEach((item, index) => {
+      const { phase, events } = phases[item.phraseIndex]
+      const isLast = index === flow.phrases.length - 1
+      // Phrase endings: before a pause the svara ends cleanly so the pause is silent;
+      // where the next phrase follows directly in tāla, the svara lifts off early (a breath).
+      // Only the very last svara of the exercise rings out.
+      const ringOut = isLast ? masterBeat : 0
+      const lastEvent = [...events].reverse().find(ev => !ev.isRest && ev.noteInfo)
+      const breath = !isLast && item.pauseAfterBeats <= 0 && item.gapAfterBeats <= 0 && lastEvent ? phraseBreathSeconds(slotSec * lastEvent.durationMult) : 0
+      cancels.push(scheduleSequence(
+        events, settings.tonicHz, slotSec, settings.instrument, settings.volume,
+        evIdx => {
+          if (playbackVersion !== playbackVersionRef.current) return
+          if (evIdx < 0) { if (item.pauseAfterBeats > 0) setActiveEvIdx(null); return }
+          setPlayPhase(phase)
+          setPlayRep(item.repetition)
+          setActiveEvIdx({ phase, evIdx })
+        },
+        () => {
+          if (!isLast || playbackVersion !== playbackVersionRef.current) return
+          setActiveEvIdx(null)
+          // Silent-akshara mode: keep counting the tāla through the silent beats to sam.
+          const remaining = flowEnd - ctx.currentTime
+          if (flow.tailBeats > 0 && remaining > 0.05) {
+            playbackTimerRef.current = setTimeout(() => {
+              if (playbackVersion !== playbackVersionRef.current) return
+              setPlayPhase(null)
+              onFinished()
+            }, remaining * 1000)
+            return
+          }
+          setPlayPhase(null)
+          onFinished()
+        },
+        () => { /* the flow sets one clock for the whole exercise */ },
+        t0 + item.startBeat * masterBeat, ringOut, masterBeat, breath,
+      ))
+    })
+    stopRef.current = () => cancels.forEach(cancel => cancel())
+  }, [settings, speedIdx, handGuide.silentAkshara])
+
   const handlePlay = useCallback(
     async (idx: number, preserveQueue = false) => {
       if (!preserveQueue && playingIdx === idx) { stopCurrent(); return }
@@ -578,25 +893,18 @@ useEffect(() => {
       const ctx = getAudioContext()
       if (ctx.state === 'suspended') await ctx.resume()
       if (playbackVersion !== playbackVersionRef.current) return
-      const ex = exercises[idx] as { label: string; aro: string; avro: string }
+      const ex = exercises[idx] as { label: string; aro: string; avro: string; tala?: string }
       const nim = buildNoteInfoMap(selectedRaga)
-      const speed = SPEEDS[speedIdx].mult
-      const beatSec = (60 / settings.bpm) / speed
-      const tonicHz = settings.tonicHz
-      const aroEvents = parseToEvents(ex.aro, nim)
-      const avroEvents = parseToEvents(ex.avro, nim)
+      const beatSec = (60 / settings.bpm) / SPEEDS[speedIdx].mult
+      const directions: ('aro' | 'avro')[] = playMode === 'aro' ? ['aro'] : playMode === 'avro' ? ['avro'] : ['aro', 'avro']
+      const phases = directions
+        .map(phase => ({ phase, events: parseToEvents(phase === 'aro' ? ex.aro : ex.avro, nim) }))
+        .filter(item => item.events.length > 0)
       loopRef.current = loopMode
       setPlayingIdx(idx)
-      const runPhase = (phase: 'aro' | 'avro', onDone: () => void) => {
-        const events = phase === 'aro' ? aroEvents : avroEvents
-        setPlayPhase(phase)
-        const cancel = scheduleSequence(
-          events, tonicHz, beatSec, settings.instrument, settings.volume,
-          (evIdx) => setActiveEvIdx({ phase, evIdx }), onDone, setPracticeClock
-        )
-        stopRef.current = cancel
-      }
+      setPlayRep(0)
       const runExercise = () => {
+        if (playbackVersion !== playbackVersionRef.current) return
         const cleanup = () => {
           if (loopRef.current) { playbackTimerRef.current = setTimeout(runExercise, beatSec * 400) }
           else {
@@ -612,13 +920,12 @@ useEffect(() => {
             }
           }
         }
-        if (playMode === 'aro') { runPhase('aro', cleanup) }
-        else if (playMode === 'avro') { runPhase('avro', cleanup) }
-        else { runPhase('aro', () => { playbackTimerRef.current = setTimeout(() => runPhase('avro', cleanup), beatSec * 500) }) }
+        if (!phases.length) { cleanup(); return }
+        playFlow(phases, handGuide.talaFor(exerciseTalaOf(ex)), playbackVersion, cleanup)
       }
       runExercise()
     },
-    [playingIdx, selectedRaga, settings, speedIdx, playMode, loopMode, exercises, stopCurrent]
+    [playingIdx, selectedRaga, settings, speedIdx, playMode, loopMode, exercises, stopCurrent, playFlow, handGuide]
   )
 
   const handleScalePlay = useCallback(async () => {
@@ -632,46 +939,30 @@ useEffect(() => {
       if (ctx.state !== 'running') throw new Error('Audio is not running. Check browser audio permissions.')
 
       const noteInfoMap = buildNoteInfoMap(selectedRaga)
-      const aroEvents = parseToEvents('s r g m p d n S', noteInfoMap)
-      const avroEvents = parseToEvents('S n d p m g r s', noteInfoMap)
-      const phases = playMode === 'aro' ? [aroEvents]
-        : playMode === 'avro' ? [avroEvents]
-          : [aroEvents, avroEvents]
-      const beatSec = (60 / settings.bpm) / SPEEDS[speedIdx].mult
+      const aro = { phase: 'aro' as const, events: parseToEvents('s r g m p d n S', noteInfoMap) }
+      const avro = { phase: 'avro' as const, events: parseToEvents('S n d p m g r s', noteInfoMap) }
+      const phases = playMode === 'aro' ? [aro] : playMode === 'avro' ? [avro] : [aro, avro]
       loopRef.current = loopMode
       setScalePlaying(true)
-
-      const runPhase = (phaseIndex: number) => {
+      const run = () => {
         if (playbackVersion !== playbackVersionRef.current) return
-        const phase = playMode === 'avro' || phaseIndex === 1 ? 'avro' : 'aro'
-        setPlayPhase(phase)
-        const cancel = scheduleSequence(
-          phases[phaseIndex], settings.tonicHz, beatSec, settings.instrument, settings.volume,
-          evIdx => setActiveEvIdx(evIdx >= 0 ? { phase, evIdx } : null), () => {
-            if (playbackVersion !== playbackVersionRef.current) return
-            setActiveEvIdx(null)
-            setPlayPhase(null)
-            if (phaseIndex + 1 < phases.length) {
-              playbackTimerRef.current = setTimeout(() => runPhase(phaseIndex + 1), beatSec * 500)
-            } else if (loopRef.current) {
-              playbackTimerRef.current = setTimeout(() => runPhase(0), 300)
-            } else {
-              setScalePlaying(false)
-            }
-          }, setPracticeClock
-        )
-        stopRef.current = cancel
+        playFlow(phases, handGuide.talaFor(ADI_TALA), playbackVersion, () => {
+          if (loopRef.current) playbackTimerRef.current = setTimeout(run, 300)
+          else setScalePlaying(false)
+        })
       }
-      runPhase(0)
+      run()
     } catch (error) {
       if (playbackVersion !== playbackVersionRef.current) return
       stopCurrent()
       setScalePlayError(error instanceof Error ? error.message : String(error))
     }
-  }, [loopMode, playMode, selectedRaga, settings, speedIdx, stopCurrent])
+  }, [loopMode, playMode, selectedRaga, stopCurrent, playFlow, handGuide])
 
   // Keep a current callable for queue transitions across tab changes.
   handlePlayRef.current = (idx: number, preserveQueue = false) => { void handlePlay(idx, preserveQueue) }
+  // Stable callbacks so memoised exercise cards do not re-render on every svara.
+  const onPlayCard = useCallback((idx: number) => handlePlayRef.current(idx), [])
 
   const startPlaybackQueue = useCallback((items: QueueItem[]) => {
     if (!items.length) return
@@ -698,6 +989,36 @@ useEffect(() => {
     startPlaybackQueue(items)
   }, [curriculumExercises, startPlaybackQueue])
 
+  const downloadCurrentCategory = () => {
+    const category = TABS.find(item => item.id === tab)
+    if (!category) return
+    void exportExercises(
+      `category:${tab}`,
+      `${category.label} Full Practice`,
+      exercises.map(exercise => ({ tab, exercise })),
+    )
+  }
+
+  const downloadFullRaga = () => {
+    const items = TABS.flatMap(item =>
+      (curriculumExercises[item.id] ?? []).map(exercise => ({ tab: item.id, exercise })),
+    )
+    void exportExercises('raga:full', 'Full Practice', items)
+  }
+
+  const downloadSingleExerciseRef = useRef<(exercise: RagaExportExercise, index: number) => void>(() => {})
+  const onDownloadCard = useCallback((exercise: RagaExportExercise, index: number) => downloadSingleExerciseRef.current(exercise, index), [])
+  const downloadSingleExercise = (exercise: RagaExportExercise, index: number) => {
+    const category = TABS.find(item => item.id === tab)
+    if (!category) return
+    void exportExercises(
+      `exercise:${tab}:${index}`,
+      exercise.label,
+      [{ tab, exercise }],
+    )
+  }
+  downloadSingleExerciseRef.current = downloadSingleExercise
+
   const handleTabChange = useCallback((t: TabKey) => {
     stopCurrent(); setTab(t)
   }, [stopCurrent])
@@ -709,44 +1030,6 @@ useEffect(() => {
   }, [settings, stopCurrent])
 
   
-function buildDisplayMap(
-  noteStr: string,
-  nim: Record<string, NoteInfo>
-): (number | null)[] {
-  const rawTokens = noteStr.trim().split(/\s+/).filter(Boolean)
-  const events = parseToEvents(noteStr, nim)
-  const evMap: (number | null)[] = Array(rawTokens.length).fill(null)
-
-  // Map each actual note/rest event to its original token position.
-  events.forEach((ev, idx) => {
-    if (ev.displayIdx >= 0 && ev.displayIdx < rawTokens.length) {
-      evMap[ev.displayIdx] = idx
-    }
-  })
-
-  // Hold markers belong to the preceding note, even when a tala
-  // separator occurs between that note and its continuation marker.
-  let previousEvent: number | null = null
-
-  for (let i = 0; i < rawTokens.length; i++) {
-    const tok = rawTokens[i]
-
-    if (tok === '|' || tok === '||') {
-      continue
-    }
-
-    if (tok === ',') {
-      evMap[i] = previousEvent
-      continue
-    }
-
-    if (evMap[i] !== null) {
-      previousEvent = evMap[i]
-    }
-  }
-
-  return evMap
-}
 
   // ── RENDER ────────────────────────────────────────────────────────────────
   return (
@@ -760,7 +1043,7 @@ function buildDisplayMap(
         flexShrink: 0,
         minWidth: 0,
         borderRight: isMobile ? 'none' : '1px solid var(--border)',
-        display: isMobile && !showList ? 'none' : 'flex',
+        display: (isMobile && !showList) || (!isMobile && listHidden) ? 'none' : 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
       }}>
@@ -800,6 +1083,12 @@ function buildDisplayMap(
                   onClick={() => { stopCurrent(); setShowList(true) }}
                   style={{ padding: '6px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)', background: 'var(--surface2)', color: 'var(--accent)', fontSize: '0.8rem', cursor: 'pointer', flexShrink: 0, marginTop: 2 }}
                 >← Rāgas</button>
+              )}
+              {!isMobile && (
+                <button type="button" className="raga-list-toggle" aria-pressed={!listHidden} onClick={() => setListHidden(!listHidden)}
+                  title={listHidden ? 'Show the list of rāgas' : 'Hide the list of rāgas to give the exercises more room'}>
+                  {listHidden ? '☰ Show rāgas' : '◀ Hide rāgas'}
+                </button>
               )}
               <div>
                 <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '1.4rem', color: 'var(--accent)', margin: 0 }}>{selectedRaga.name}</h2>
@@ -970,93 +1259,63 @@ function buildDisplayMap(
             <button onClick={stopCurrent} style={{ padding: '5px 11px', borderRadius: 99, border: '1px solid var(--red)', color: 'var(--red)', background: 'transparent', cursor: 'pointer', fontSize: '0.72rem', fontWeight: 600 }}>⏹ Stop queue</button>
           )}
         </div>
+
+          <h3 style={{ fontSize: '1rem', marginTop: 16 }}>Downloads</h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <label htmlFor="melakarta-export-format" style={{ fontSize: '0.72rem', fontWeight: 600 }}>Format</label>
+            <select
+              id="melakarta-export-format"
+              value={exportFormat}
+              disabled={exportingKey !== null}
+              onChange={event => setExportFormat(event.target.value as LessonExportFormat)}
+              style={{ minHeight: 32, padding: '0 8px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface2)', color: 'var(--text)' }}
+            >
+              <option value="wav">WAV audio</option>
+              <option value="mp3">MP3 audio</option>
+              <option value="mp4">MP4 notation video</option>
+            </select>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6, marginTop: 8 }}>
+            <button
+              type="button"
+              disabled={loadedCurriculumNumber !== selectedRaga.number || exportingKey !== null || exercises.length === 0}
+              onClick={downloadCurrentCategory}
+              style={{ minHeight: 34, padding: '5px 8px', borderRadius: 99, border: '1px solid var(--accent)', background: 'var(--surface2)', color: 'var(--accent)', fontSize: '0.7rem', fontWeight: 600, cursor: exportingKey ? 'wait' : 'pointer', opacity: exportingKey ? 0.65 : 1 }}
+            >
+              {exportingKey === `category:${tab}` ? 'Creating file…' : `↓ Download all ${TABS.find(item => item.id === tab)?.label ?? tab} (${exercises.length})`}
+            </button>
+            <button
+              type="button"
+              disabled={loadedCurriculumNumber !== selectedRaga.number || exportingKey !== null || ragaExerciseCount === 0}
+              onClick={downloadFullRaga}
+              style={{ minHeight: 34, padding: '5px 8px', borderRadius: 99, border: '1px solid var(--accent)', background: 'var(--surface2)', color: 'var(--accent)', fontSize: '0.7rem', fontWeight: 600, cursor: exportingKey ? 'wait' : 'pointer', opacity: exportingKey ? 0.65 : 1 }}
+            >
+              {exportingKey === 'raga:full' ? 'Creating file…' : `↓ Download full rāga (${ragaExerciseCount})`}
+            </button>
+          </div>
+          <p aria-live="polite" role={exportError ? 'alert' : 'status'} style={{ minHeight: '1.2em', margin: '8px 0 0', fontSize: '0.72rem', color: exportError ? 'var(--red)' : 'var(--text-muted)' }}>
+            {exportError || exportStatus || `Each download uses the selected format. MP4 includes exercise notation.`}
+          </p>
           </div>,
           settingsContainer
         )}
 
         {/* ── Exercise grid ── */}
-        <div className={`raga-exercise-grid raga-tab-${tab}`} style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', padding: 'var(--space-3)', display: 'flex', flexDirection: 'column', gap: '14px', alignItems: 'stretch' }}>
-          <RagaHandGuide clock={practiceClock} bpm={settings.bpm} settingsContainer={handGuideSettingsContainer}/>
+        <HandGuideSettings guide={handGuide} bpm={settings.bpm} container={handGuideSettingsContainer} />
+        <div ref={exerciseGridRef} className={`raga-exercise-grid raga-tab-${tab}`} style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', padding: 'var(--space-3)', display: 'flex', flexDirection: 'column', gap: '14px', alignItems: 'stretch' }}>
+          <div className="kriya-legend-row">
+            <PracticeTalaSelect guide={handGuide} id="raga-practice-tala" />
+            {handGuide.visible && <KriyaLegend tala={handGuide.override} />}
+          </div>
           {exercises.map((ex, idx) => {
             const isPlaying = playingIdx === idx
-            const nim = buildNoteInfoMap(selectedRaga)
-            const aroTokens = ex.aro.trim().split(/\s+/).filter(Boolean)
-            const avroTokens = ex.avro.trim().split(/\s+/).filter(Boolean)
-            const aroGroups = groupNotationTokens(aroTokens)
-            const avroGroups = groupNotationTokens(avroTokens)
-            const aroEvMap = buildDisplayMap(ex.aro, nim)
-            const avroEvMap = buildDisplayMap(ex.avro, nim)
-            const showAro = playMode === 'both' || playMode === 'aro'
-            const showAvro = playMode === 'both' || playMode === 'avro'
-            const aroEvents = parseToEvents(ex.aro, nim)
-            const avroEvents = parseToEvents(ex.avro, nim)
-            const noteCount = aroEvents.filter(e => !e.isRest).length
-
-            return (
-              <div key={idx} className="raga-exercise-card" style={{ display: 'block', flex: '0 0 auto', width: '100%', height: 'auto', minHeight: 0, minWidth: 0, background: 'var(--surface)', borderRadius: 'var(--radius)', padding: '14px', border: isPlaying ? '1px solid var(--accent)' : '1px solid var(--border)', transition: 'border-color 0.2s' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-2)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                    <span style={{ fontSize: '0.6rem', color: 'var(--text-faint)', fontFamily: 'monospace', background: 'var(--surface2)', padding: '1px 5px', borderRadius: 3 }}>{idx + 1}</span>
-                    <h4 style={{ fontSize: '0.85rem', fontWeight: 600, color: isPlaying ? 'var(--accent)' : 'var(--text)', margin: 0 }}>{ex.label}</h4>
-                    <span style={{ fontSize: '0.6rem', color: 'var(--text-faint)' }}>{noteCount} notes</span>
-                  </div>
-                  <button onClick={() => handlePlay(idx)}
-                    style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 14px', borderRadius: 99, fontSize: '0.75rem', fontWeight: 600, border: `1px solid ${isPlaying ? 'var(--red)' : 'var(--accent)'}`, color: isPlaying ? 'var(--red)' : 'var(--accent)', background: isPlaying ? 'rgba(248,113,113,0.08)' : 'transparent', cursor: 'pointer' }}>
-                    {isPlaying ? '⏹ Stop' : '▶ Play'}
-                  </button>
-                </div>
-
-                {showAro && (
-                  <div className="raga-note-line" style={{ marginBottom: showAvro ? 'var(--space-1)' : 0, lineHeight: 2.0, minWidth: 0 }}>
-                    <span style={{ fontSize: '0.58rem', color: '#86efac', opacity: 0.8, marginRight: 6, fontWeight: 700 }}>↑</span>
-                    {aroGroups.map((group, gi) => (
-                      <span className="raga-phrase-group" key={`aro-group-${gi}`}>
-                        {group.map(({ tok, ti }) => {
-                      const evIdx = aroEvMap[ti]
-                      const isTala = tok === '|' || tok === '||'
-                      const isHold = tok === ','
-                      const isActive = isPlaying && playPhase === 'aro' && activeEvIdx?.phase === 'aro'
-                        && evIdx !== null && activeEvIdx.evIdx === evIdx && !aroEvents[evIdx]?.isRest
-                      const col = isActive ? '#172421' : (isTala ? '#8A8175' : '#263D3A')
-                      const activeInfo = isActive && evIdx !== null ? aroEvents[evIdx]?.noteInfo : null
-                      const activeBg = activeInfo ? (SVARA_INFO[activeInfo.svaraKey]?.colour ?? 'var(--accent)') : 'var(--accent)'
-                      return (
-                        <span key={ti} style={{ display: 'inline-block', fontFamily: 'monospace', fontSize: '0.98rem', padding: isTala ? '0 3px' : '3px 6px', marginRight: 2, borderRadius: 4, background: isActive ? activeBg : 'transparent', color: col, fontWeight: isActive ? 800 : isTala ? 300 : 400, opacity: isTala ? 0.35 : 1, transition: 'background 0.05s' }}>
-                          {isHold ? '—' : (isActive && activeInfo ? activeInfo.svaraKey : tok)}
-                        </span>
-                      )
-                        })}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {showAvro && (
-                  <div className="raga-note-line" style={{ lineHeight: 2.0, minWidth: 0 }}>
-                    <span style={{ fontSize: '0.58rem', color: '#c4b5fd', opacity: 0.8, marginRight: 6, fontWeight: 700 }}>↓</span>
-                    {avroGroups.map((group, gi) => (
-                      <span className="raga-phrase-group" key={`avro-group-${gi}`}>
-                        {group.map(({ tok, ti }) => {
-                      const evIdx = avroEvMap[ti]
-                      const isTala = tok === '|' || tok === '||'
-                      const isHold = tok === ','
-                      const isActive = isPlaying && playPhase === 'avro' && activeEvIdx?.phase === 'avro'
-                        && evIdx !== null && activeEvIdx.evIdx === evIdx && !avroEvents[evIdx]?.isRest
-                      const col = isActive ? '#172421' : (isTala ? '#8A8175' : '#263D3A')
-                      const activeInfo = isActive && evIdx !== null ? avroEvents[evIdx]?.noteInfo : null
-                      const activeBg = activeInfo ? (SVARA_INFO[activeInfo.svaraKey]?.colour ?? '#c4b5fd') : '#c4b5fd'
-                      return (
-                        <span key={ti} style={{ display: 'inline-block', fontFamily: 'monospace', fontSize: '0.98rem', padding: isTala ? '0 3px' : '3px 6px', marginRight: 2, borderRadius: 4, background: isActive ? activeBg : 'transparent', color: col, fontWeight: isActive ? 800 : isTala ? 300 : 400, opacity: isTala ? 0.35 : 1, transition: 'background 0.05s' }}>
-                          {isHold ? '—' : (isActive && activeInfo ? activeInfo.svaraKey : tok)}
-                        </span>
-                      )
-                        })}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )
+            return <RagaExerciseCard key={idx} ex={ex} idx={idx} nim={noteInfoMap} playMode={playMode} speedIdx={speedIdx}
+              talaOverride={handGuide.override} silentAkshara={handGuide.silentAkshara} guideVisible={handGuide.visible} isPlaying={isPlaying}
+              activeEvIdx={isPlaying ? activeEvIdx : null} playPhase={isPlaying ? playPhase : null} playRep={isPlaying ? playRep : 0}
+              practiceClock={isPlaying ? practiceClock : null} bpm={settings.bpm} exportFormat={exportFormat}
+              downloadDisabled={loadedCurriculumNumber !== selectedRaga.number || exportingKey !== null}
+              exportingThis={exportingKey === `exercise:${tab}:${idx}`} exportBusy={exportingKey !== null}
+              onPlay={onPlayCard} onDownload={onDownloadCard} />
           })}
         </div>
       </div>

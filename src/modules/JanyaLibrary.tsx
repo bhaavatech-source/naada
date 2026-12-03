@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { SVARA_REGISTRY } from '../music/tuning'
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { JANYA_RAGAS, type JanyaRaga, type JanyaCurriculumDatabase, type JanyaCurriculumExercise, loadJanyaMasterCurriculum, normalizeRagaName, mergeJanyaRagasWithCurriculum } from '../data/janyas'
 import { MELAKARTAS } from '../data/ragas'
@@ -27,15 +28,11 @@ type NoteInfo = {
   token: string
 }
 
-const JI: Record<string, number> = {
-  S: 1,
-  R1: 256 / 243, R2: 9 / 8, R3: 32 / 27,
-  G1: 9 / 8, G2: 32 / 27, G3: 81 / 64,
-  M1: 4 / 3, M2: 729 / 512,
-  P: 3 / 2,
-  D1: 128 / 81, D2: 5 / 3, D3: 16 / 9,
-  N1: 5 / 3, N2: 16 / 9, N3: 15 / 8,
-}
+// Svara ratios come from the single tuning registry (music/tuning.ts), so the
+// Rāga Library, Janya practice and downloads all play identical pitches.
+const JI: Record<string, number> = Object.fromEntries(
+  Object.values(SVARA_REGISTRY).map(def => [def.id, def.defaultJustRatio.multiplier]),
+)
 
 const SVARA_INFO: Record<
   string,

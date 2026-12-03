@@ -123,3 +123,12 @@
   .janya-about dl { grid-template-columns: minmax(0, 1fr); gap: 3px; }
   .janya-about dd { margin-bottom: 7px; }
 }
+
+/* Hand-guide marks under notes and hideable rāga list */
+.janya-note-cell { display: inline-flex; flex-direction: column; align-items: center; vertical-align: top; }
+.janya-list-pane[hidden] { display: none; }
+.janya-layout.janya-list-hidden { grid-template-columns: minmax(0, 1fr); }
+.janya-detail-header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .janya-layout.janya-list-hidden { grid-template-rows: minmax(0, 1fr); }
+}

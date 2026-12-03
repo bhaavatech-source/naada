@@ -19,6 +19,8 @@ export interface PlayerExercise {
   aroSwarasthana?: string
   avroSwarasthana?: string
   parts?: CurriculumPart[]
+  /** The exercise's tāla as written in the curriculum (anga pattern or name). */
+  tala?: string
 }
 
 export interface CurriculumExercise {
@@ -180,6 +182,13 @@ function combineNotation(
 }
 
 
+/** Tāla description for an exercise: explicit tāla, else the anga pattern (alankāras). */
+function exerciseTala(exercise: CurriculumExercise): string | undefined {
+  const candidates = [exercise.tala, exercise.anga_structure, exercise.angas]
+  const found = candidates.find((value): value is string => typeof value === 'string' && value.trim().length > 0)
+  return found?.trim()
+}
+
 export function getPlayerExercises(
   mela: MelakartaCurriculum,
   tab: CurriculumTab
@@ -223,6 +232,7 @@ export function getPlayerExercises(
           .join(' '),
         avroSwarasthana: '',
         parts: validParts,
+        tala: exerciseTala(exercise),
       }]
     }
 
@@ -246,6 +256,7 @@ export function getPlayerExercises(
       avro,
       aroSwarasthana: directAro?.swarasthana?.trim() ?? '',
       avroSwarasthana: directAvro?.swarasthana?.trim() ?? '',
+      tala: exerciseTala(exercise),
     }].filter(item => item.aro.length > 0 || item.avro.length > 0)
   })
 }

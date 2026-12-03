@@ -1,6 +1,10 @@
 // src/music/__tests__/svaraMapping.test.ts
 import { MELAKARTAS } from '../../data/ragas';
-import { saraliVarisaiMmg } from '../../data/mmg/sarali';
+import { allMmgVarisai, saraliVarisaiMmg } from '../../data/mmg/index';
+import melakartaCurriculum from '../../../public/data/naadopaasana-master-curriculum-v2.json' with { type: 'json' };
+import { getPlayerExercises } from '../../data/curriculum/service';
+import { buildJanyaPlaybackPlan } from '../janyaCurriculum';
+import { buildMmgExercisePlaybackPlan } from '../mmgExportPlan';
 import { groupNotationTokens } from '../notationLayout';
 import { TONIC_OPTIONS } from '../../data/tonics';
 import { runJanyaTests } from './janyaCurriculum.test';
@@ -27,6 +31,62 @@ import {
 
 export function runAllTests(): { passed: boolean; testCount: number } {
   let count = 0;
+
+  const mmgPlan = buildMmgExercisePlaybackPlan({
+    id: 'mmg-export-test',
+    kind: 'sarali',
+    name: 'MMG export test',
+    raga: 'Mayamalavagowla',
+    tala: 'Adi',
+    lines: [{ display: 's r g m | p d | n S ||', tokens: 's r , g m | p d | n S ||' }],
+  }, 60);
+  if (mmgPlan.notes.length !== 8 || mmgPlan.notes[1].durationSeconds !== 2) {
+    throw new Error('MMG export must preserve svara sequence and lengthened-note timing.');
+  }
+  if (mmgPlan.notes[0].semitone !== 0 || mmgPlan.notes[1].semitone !== 1 || mmgPlan.notes[7].semitone !== 12) {
+    throw new Error('MMG export must use Mayamalavagowla svarasthanas and upper-octave Sa.');
+  }
+  const lowerOctavePlan = buildMmgExercisePlaybackPlan({
+    id: 'mmg-lower-octave-test',
+    kind: 'mandhraSthayiVarisai',
+    name: 'Lower octave test',
+    raga: 'Mayamalavagowla',
+    tala: 'Adi',
+    lines: [{ display: 'n.', tokens: 'n.' }],
+  }, 60);
+  if (lowerOctavePlan.notes[0].semitone !== -1) {
+    throw new Error('MMG export must interpret the source lower-octave dot marker.');
+  }
+  for (const exercise of allMmgVarisai) {
+    const plan = buildMmgExercisePlaybackPlan(exercise, 80);
+    if (plan.notes.length === 0 || !Number.isFinite(plan.durationSeconds)) {
+      throw new Error(`MMG export produced an invalid playback plan for "${exercise.name}".`);
+    }
+  }
+  count += 4;
+  const curriculumTabs = [
+    ['sarali', 'sarali'],
+    ['janta', 'janta'],
+    ['dhaatu', 'dhaatu'],
+    ['mel', 'mel'],
+    ['kil', 'kil'],
+    ['alankara', 'alankara'],
+  ] as const;
+  for (const raga of MELAKARTAS) {
+    const curriculum = melakartaCurriculum.melakartas.find(item => item.mela_number === raga.number);
+    if (!curriculum) throw new Error(`Missing export curriculum for Melakarta ${raga.number}.`);
+    let exerciseCount = 0;
+    for (const [tab] of curriculumTabs) {
+      for (const exercise of getPlayerExercises(curriculum, tab)) {
+        const phrases = [exercise.aro, exercise.avro].filter(Boolean);
+        const plan = buildJanyaPlaybackPlan(phrases, raga.number, 80, 1, 'solfa');
+        if (plan.events.length === 0) throw new Error(`Empty export plan for ${raga.name}: ${exercise.label}.`);
+        exerciseCount++;
+      }
+    }
+    if (exerciseCount === 0) throw new Error(`No exportable practice exercises for Melakarta ${raga.number}.`);
+  }
+  count += MELAKARTAS.length;
 
   // 1. Registry & Shodasa Svarasthanas
   if (ALL_SVARA_IDS.length !== 16) throw new Error('Registry length mismatch');

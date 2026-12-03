@@ -1,0 +1,770 @@
+{
+  "metadata": {
+    "title": "Master Carnatic Tala Trainer Specification",
+    "application": "Medhā Nādopāsanā Learning Platform",
+    "sources": [
+      "Carnatic Music Book 1 (Section 2.8: Tala System & Angas)",
+      "Medhā Nādopāsanā Web Platform (Tāla Trainer L1/L2/L3 & 1x/2x/4x/8x Controls)"
+    ],
+    "version": "2.0.0"
+  },
+  "angas_definition": [
+    {
+      "anga_name": "Anudrutam",
+      "symbol": "U",
+      "aksharas": 1,
+      "mode_of_reckoning": "A beat (Taṭṭu)",
+      "kriya_sequence": [
+        {
+          "step": 1,
+          "action": "clap",
+          "label": "Taṭṭu (Clap)"
+        }
+      ]
+    },
+    {
+      "anga_name": "Drutam",
+      "symbol": "O",
+      "aksharas": 2,
+      "mode_of_reckoning": "A beat and a wave (Taṭṭu and Vīccu)",
+      "kriya_sequence": [
+        {
+          "step": 1,
+          "action": "clap",
+          "label": "Taṭṭu (Clap)"
+        },
+        {
+          "step": 2,
+          "action": "wave",
+          "label": "Vīccu (Wave of palm)"
+        }
+      ]
+    },
+    {
+      "anga_name": "Laghu",
+      "symbol": "I",
+      "variable_jatis": {
+        "Tisra": {
+          "aksharas": 3,
+          "counts": [
+            "clap",
+            "finger_pinky",
+            "finger_ring"
+          ]
+        },
+        "Chaturasra": {
+          "aksharas": 4,
+          "counts": [
+            "clap",
+            "finger_pinky",
+            "finger_ring",
+            "finger_middle"
+          ]
+        },
+        "Khanda": {
+          "aksharas": 5,
+          "counts": [
+            "clap",
+            "finger_pinky",
+            "finger_ring",
+            "finger_middle",
+            "finger_forefinger"
+          ]
+        },
+        "Misra": {
+          "aksharas": 7,
+          "counts": [
+            "clap",
+            "finger_pinky",
+            "finger_ring",
+            "finger_middle",
+            "finger_forefinger",
+            "finger_thumb",
+            "finger_pinky"
+          ]
+        },
+        "Sankeerna": {
+          "aksharas": 9,
+          "counts": [
+            "clap",
+            "finger_pinky",
+            "finger_ring",
+            "finger_middle",
+            "finger_forefinger",
+            "finger_thumb",
+            "finger_pinky",
+            "finger_ring",
+            "finger_middle"
+          ]
+        }
+      },
+      "mode_of_reckoning": "A beat followed by finger counting (Taṭṭu followed by Viral Eṇṇikkai)"
+    }
+  ],
+  "sapta_talas_with_kriyas": [
+    {
+      "id": "adi_tala",
+      "name": "Ādi Tālam (Chaturasra Jāti Tripuṭa Tālam)",
+      "angas": "I4 O O",
+      "total_aksharas": 8,
+      "category": "Universal Abhyasa Gana Meter",
+      "kriyas": [
+        {
+          "beat": 1,
+          "anga": "Laghu",
+          "action": "clap",
+          "finger": "palm",
+          "label": "Taṭṭu (Beat 1)"
+        },
+        {
+          "beat": 2,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "finger": "pinky",
+          "label": "Little Finger (Beat 2)"
+        },
+        {
+          "beat": 3,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "finger": "ring",
+          "label": "Ring Finger (Beat 3)"
+        },
+        {
+          "beat": 4,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "finger": "middle",
+          "label": "Middle Finger (Beat 4)"
+        },
+        {
+          "beat": 5,
+          "anga": "Drutam 1",
+          "action": "clap",
+          "finger": "palm",
+          "label": "Taṭṭu (Beat 5)"
+        },
+        {
+          "beat": 6,
+          "anga": "Drutam 1",
+          "action": "wave",
+          "finger": "back_of_hand",
+          "label": "Vīccu (Beat 6)"
+        },
+        {
+          "beat": 7,
+          "anga": "Drutam 2",
+          "action": "clap",
+          "finger": "palm",
+          "label": "Taṭṭu (Beat 7)"
+        },
+        {
+          "beat": 8,
+          "anga": "Drutam 2",
+          "action": "wave",
+          "finger": "back_of_hand",
+          "label": "Vīccu (Beat 8)"
+        }
+      ]
+    },
+    {
+      "id": "dhruva_tala",
+      "name": "Chaturasra Jāti Dhruva Tālam",
+      "angas": "I4 O I4 I4",
+      "total_aksharas": 14,
+      "category": "Suladi Sapta Tala #1",
+      "kriyas": [
+        {
+          "beat": 1,
+          "anga": "Laghu 1",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 2,
+          "anga": "Laghu 1",
+          "action": "finger_count",
+          "label": "Little Finger"
+        },
+        {
+          "beat": 3,
+          "anga": "Laghu 1",
+          "action": "finger_count",
+          "label": "Ring Finger"
+        },
+        {
+          "beat": 4,
+          "anga": "Laghu 1",
+          "action": "finger_count",
+          "label": "Middle Finger"
+        },
+        {
+          "beat": 5,
+          "anga": "Drutam",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 6,
+          "anga": "Drutam",
+          "action": "wave",
+          "label": "Vīccu"
+        },
+        {
+          "beat": 7,
+          "anga": "Laghu 2",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 8,
+          "anga": "Laghu 2",
+          "action": "finger_count",
+          "label": "Little Finger"
+        },
+        {
+          "beat": 9,
+          "anga": "Laghu 2",
+          "action": "finger_count",
+          "label": "Ring Finger"
+        },
+        {
+          "beat": 10,
+          "anga": "Laghu 2",
+          "action": "finger_count",
+          "label": "Middle Finger"
+        },
+        {
+          "beat": 11,
+          "anga": "Laghu 3",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 12,
+          "anga": "Laghu 3",
+          "action": "finger_count",
+          "label": "Little Finger"
+        },
+        {
+          "beat": 13,
+          "anga": "Laghu 3",
+          "action": "finger_count",
+          "label": "Ring Finger"
+        },
+        {
+          "beat": 14,
+          "anga": "Laghu 3",
+          "action": "finger_count",
+          "label": "Middle Finger"
+        }
+      ]
+    },
+    {
+      "id": "matya_tala",
+      "name": "Chaturasra Jāti Matya Tālam",
+      "angas": "I4 O I4",
+      "total_aksharas": 10,
+      "category": "Suladi Sapta Tala #2",
+      "kriyas": [
+        {
+          "beat": 1,
+          "anga": "Laghu 1",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 2,
+          "anga": "Laghu 1",
+          "action": "finger_count",
+          "label": "Little Finger"
+        },
+        {
+          "beat": 3,
+          "anga": "Laghu 1",
+          "action": "finger_count",
+          "label": "Ring Finger"
+        },
+        {
+          "beat": 4,
+          "anga": "Laghu 1",
+          "action": "finger_count",
+          "label": "Middle Finger"
+        },
+        {
+          "beat": 5,
+          "anga": "Drutam",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 6,
+          "anga": "Drutam",
+          "action": "wave",
+          "label": "Vīccu"
+        },
+        {
+          "beat": 7,
+          "anga": "Laghu 2",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 8,
+          "anga": "Laghu 2",
+          "action": "finger_count",
+          "label": "Little Finger"
+        },
+        {
+          "beat": 9,
+          "anga": "Laghu 2",
+          "action": "finger_count",
+          "label": "Ring Finger"
+        },
+        {
+          "beat": 10,
+          "anga": "Laghu 2",
+          "action": "finger_count",
+          "label": "Middle Finger"
+        }
+      ]
+    },
+    {
+      "id": "rupaka_tala",
+      "name": "Chaturasra Jāti Rūpaka Tālam",
+      "angas": "O I4",
+      "total_aksharas": 6,
+      "category": "Suladi Sapta Tala #3",
+      "kriyas": [
+        {
+          "beat": 1,
+          "anga": "Drutam",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 2,
+          "anga": "Drutam",
+          "action": "wave",
+          "label": "Vīccu"
+        },
+        {
+          "beat": 3,
+          "anga": "Laghu",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 4,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Little Finger"
+        },
+        {
+          "beat": 5,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Ring Finger"
+        },
+        {
+          "beat": 6,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Middle Finger"
+        }
+      ]
+    },
+    {
+      "id": "jhampa_tala",
+      "name": "Miśra Jāti Jhampa Tālam",
+      "angas": "I7 U O",
+      "total_aksharas": 10,
+      "category": "Suladi Sapta Tala #4",
+      "kriyas": [
+        {
+          "beat": 1,
+          "anga": "Laghu",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 2,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Little Finger"
+        },
+        {
+          "beat": 3,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Ring Finger"
+        },
+        {
+          "beat": 4,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Middle Finger"
+        },
+        {
+          "beat": 5,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Forefinger"
+        },
+        {
+          "beat": 6,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Thumb"
+        },
+        {
+          "beat": 7,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Little Finger"
+        },
+        {
+          "beat": 8,
+          "anga": "Anudrutam",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 9,
+          "anga": "Drutam",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 10,
+          "anga": "Drutam",
+          "action": "wave",
+          "label": "Vīccu"
+        }
+      ]
+    },
+    {
+      "id": "triputa_tala",
+      "name": "Tiśra Jāti Tripuṭa Tālam",
+      "angas": "I3 O O",
+      "total_aksharas": 7,
+      "category": "Suladi Sapta Tala #5",
+      "kriyas": [
+        {
+          "beat": 1,
+          "anga": "Laghu",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 2,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Little Finger"
+        },
+        {
+          "beat": 3,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Ring Finger"
+        },
+        {
+          "beat": 4,
+          "anga": "Drutam 1",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 5,
+          "anga": "Drutam 1",
+          "action": "wave",
+          "label": "Vīccu"
+        },
+        {
+          "beat": 6,
+          "anga": "Drutam 2",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 7,
+          "anga": "Drutam 2",
+          "action": "wave",
+          "label": "Vīccu"
+        }
+      ]
+    },
+    {
+      "id": "ata_tala",
+      "name": "Khaṇḍa Jāti Aṭa Tālam",
+      "angas": "I5 I5 O O",
+      "total_aksharas": 14,
+      "category": "Suladi Sapta Tala #6",
+      "kriyas": [
+        {
+          "beat": 1,
+          "anga": "Laghu 1",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 2,
+          "anga": "Laghu 1",
+          "action": "finger_count",
+          "label": "Little Finger"
+        },
+        {
+          "beat": 3,
+          "anga": "Laghu 1",
+          "action": "finger_count",
+          "label": "Ring Finger"
+        },
+        {
+          "beat": 4,
+          "anga": "Laghu 1",
+          "action": "finger_count",
+          "label": "Middle Finger"
+        },
+        {
+          "beat": 5,
+          "anga": "Laghu 1",
+          "action": "finger_count",
+          "label": "Forefinger"
+        },
+        {
+          "beat": 6,
+          "anga": "Laghu 2",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 7,
+          "anga": "Laghu 2",
+          "action": "finger_count",
+          "label": "Little Finger"
+        },
+        {
+          "beat": 8,
+          "anga": "Laghu 2",
+          "action": "finger_count",
+          "label": "Ring Finger"
+        },
+        {
+          "beat": 9,
+          "anga": "Laghu 2",
+          "action": "finger_count",
+          "label": "Middle Finger"
+        },
+        {
+          "beat": 10,
+          "anga": "Laghu 2",
+          "action": "finger_count",
+          "label": "Forefinger"
+        },
+        {
+          "beat": 11,
+          "anga": "Drutam 1",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 12,
+          "anga": "Drutam 1",
+          "action": "wave",
+          "label": "Vīccu"
+        },
+        {
+          "beat": 13,
+          "anga": "Drutam 2",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 14,
+          "anga": "Drutam 2",
+          "action": "wave",
+          "label": "Vīccu"
+        }
+      ]
+    },
+    {
+      "id": "eka_tala",
+      "name": "Chaturasra Jāti Eka Tālam",
+      "angas": "I4",
+      "total_aksharas": 4,
+      "category": "Suladi Sapta Tala #7",
+      "kriyas": [
+        {
+          "beat": 1,
+          "anga": "Laghu",
+          "action": "clap",
+          "label": "Taṭṭu"
+        },
+        {
+          "beat": 2,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Little Finger"
+        },
+        {
+          "beat": 3,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Ring Finger"
+        },
+        {
+          "beat": 4,
+          "anga": "Laghu",
+          "action": "finger_count",
+          "label": "Middle Finger"
+        }
+      ]
+    }
+  ],
+  "tala_trainer_levels": {
+    "Level_1_Beginner_Foundation": {
+      "title": "Level 1 (L1) – Basic Pulse & Primary Angas",
+      "ui_badge": "L1",
+      "pedagogical_focus": "Rhythmic stability, internalizing tempo, clapping and waving without finger counts.",
+      "target_talas": [
+        "eka_tala",
+        "rupaka_tala",
+        "adi_tala"
+      ],
+      "speed_modes": [
+        "1x"
+      ],
+      "kriya_mode": "simplified_claps",
+      "scoring_criteria": {
+        "timing_tolerance_ms": 120,
+        "consecutive_beats_to_pass": 16,
+        "label": "Pulse Synchronization"
+      }
+    },
+    "Level_2_Intermediate_Angas": {
+      "title": "Level 2 (L2) – Laghu Finger Counts & Suladi Sapta Talas",
+      "ui_badge": "L2",
+      "pedagogical_focus": "Accurate coordination of Taṭṭu, Vīccu, and Viral Eṇṇikkai across all 7 traditional talas.",
+      "target_talas": [
+        "adi_tala",
+        "rupaka_tala",
+        "triputa_tala",
+        "matya_tala",
+        "jhampa_tala",
+        "dhruva_tala",
+        "ata_tala"
+      ],
+      "speed_modes": [
+        "1x",
+        "2x"
+      ],
+      "kriya_mode": "full_finger_counts",
+      "scoring_criteria": {
+        "timing_tolerance_ms": 75,
+        "consecutive_beats_to_pass": 28,
+        "label": "Anga & Finger Count Precision"
+      }
+    },
+    "Level_3_Advanced_Kala_Krama": {
+      "title": "Level 3 (L3) – Multi-Speed Kāla Krama & Complex Jatis",
+      "ui_badge": "L3",
+      "pedagogical_focus": "Mastering 1x, 2x, 4x, and 8x swara subdivisions while maintaining fixed tala pulse; asymmetrical Chapu meters.",
+      "target_talas": [
+        "adi_tala",
+        "dhruva_tala",
+        "ata_tala",
+        "misra_chapu",
+        "khanda_chapu"
+      ],
+      "speed_modes": [
+        "1x",
+        "2x",
+        "4x",
+        "8x"
+      ],
+      "kriya_mode": "concert_standard",
+      "scoring_criteria": {
+        "timing_tolerance_ms": 40,
+        "consecutive_beats_to_pass": 56,
+        "label": "Laya Mastery & Cognitive Agility"
+      }
+    }
+  },
+  "speed_subdivisions": [
+    {
+      "speed_label": "1x",
+      "kala": "Prathama Kāla",
+      "swaras_per_akshara": 1,
+      "description": "1 swara sounded per akshara beat"
+    },
+    {
+      "speed_label": "2x",
+      "kala": "Dvitiya Kāla",
+      "swaras_per_akshara": 2,
+      "description": "2 swaras sounded per akshara beat"
+    },
+    {
+      "speed_label": "4x",
+      "kala": "Tritiya Kāla",
+      "swaras_per_akshara": 4,
+      "description": "4 swaras sounded per akshara beat"
+    },
+    {
+      "speed_label": "8x",
+      "kala": "Chaturtha Kāla",
+      "swaras_per_akshara": 8,
+      "description": "8 swaras sounded per akshara beat (Advanced virtuoso training)"
+    }
+  ],
+  "speed_subdivisions_and_kala_krama": {
+    "title": "Kala Krama & Speed Subdivisions (Speed 1, Speed 2, Speed 3, Speed 4)",
+    "description": "The systematic acceleration of swara notes across a fixed Tala pulse cycle (Avartana). As the speed increases, more swaras are sounded per Akshara beat.",
+    "textual_proof": "Carnatic Music Book 1, Chapter 4.3; Mridangam_2 thesis, p. 26; Music_notes_for_beginners, p. 12.",
+    "speeds": [
+      {
+        "speed_id": "speed_1",
+        "speed_label": "Speed 1",
+        "kala_name": "Prathama Kala (1st Speed)",
+        "multiplier": "1x",
+        "swaras_per_akshara": 1,
+        "notation_rule": "Standard plain text notes with no horizontal lines above/below (e.g. s r g m | p d | n s ||).",
+        "tempo_ratio": "1 swara sounded per unit beat (Akshara)",
+        "pedagogical_purpose": "Foundational pulse alignment, vocal pitch stability, and internalizing basic Tala kriyas.",
+        "proof_citation": "Carnatic Music Book 1 (NIOS), Ch. 4.3: The 1st speed or kala has 1 swara for 1 beat."
+      },
+      {
+        "speed_id": "speed_2",
+        "speed_label": "Speed 2",
+        "kala_name": "Dvitiya Kala (2nd Speed)",
+        "multiplier": "2x",
+        "swaras_per_akshara": 2,
+        "notation_rule": "Swaras grouped in pairs with a single horizontal line drawn underneath/above (e.g. sr gm pd nS | Sn dp mg rs ||).",
+        "tempo_ratio": "2 swaras sounded per unit beat (Akshara)",
+        "pedagogical_purpose": "Double-tempo fluency, steady metric division, and transitioning from single beats to fluid phrases.",
+        "proof_citation": "Carnatic Music Book 1 (NIOS), Ch. 4.3: The 2nd speed has 2 swaras for 1 beat.; Mridangam_2 (Thesis), p. 26: A line drawn underneath a group of sounds indicates that it is sung at second speed (double)."
+      },
+      {
+        "speed_id": "speed_3",
+        "speed_label": "Speed 3",
+        "kala_name": "Tritiya Kala (3rd Speed)",
+        "multiplier": "4x",
+        "swaras_per_akshara": 4,
+        "notation_rule": "Swaras grouped in tetrads with a double horizontal line drawn underneath/above (e.g. srgm pdnS Sndp mgrs | srgm pdnS Sndp mgrs ||).",
+        "tempo_ratio": "4 swaras sounded per unit beat (Akshara)",
+        "pedagogical_purpose": "Quadruple-tempo agility, rapid vocal articulation, and concert-tempo Kalpanaswaram execution.",
+        "proof_citation": "Carnatic Music Book 1 (NIOS), Ch. 4.3: The 3rd speed has 4 swaras for 1 beat.; Mridangam_2 (Thesis), p. 26: A double line indicates 3rd speed (quadruple)."
+      },
+      {
+        "speed_id": "speed_4",
+        "speed_label": "Speed 4",
+        "kala_name": "Caturtha Kala (4th Speed)",
+        "multiplier": "8x",
+        "swaras_per_akshara": 8,
+        "notation_rule": "Swaras grouped in octads with a triple line or dense notation.",
+        "tempo_ratio": "8 swaras sounded per unit beat (Akshara)",
+        "pedagogical_purpose": "Virtuoso speed agility and advanced laya mastery for fast instrumental/vocal sangatis.",
+        "proof_citation": "Music_notes_for_beginners, p. 12: Fourth speed - eight notes per unit."
+      }
+    ]
+  }
+}

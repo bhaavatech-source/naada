@@ -1,6 +1,7 @@
 import { getMelakartaVariantMap } from './melakartaMapping'
 import { parseNotationSequence, type ParsedNotationItem } from './notationParser'
 import { SVARA_REGISTRY } from './tuning'
+import { phraseBreathSeconds, planPracticeFlow } from './practiceTiming'
 
 export const JANYA_CATEGORIES = {
   sarali_varisai: 'Sarali',
@@ -108,19 +109,21 @@ export function parseJanyaNotation(phrase: string, parent: number, mode: 'solfa'
   // In explicit svarasthana notation bare S/P are middle octave, unlike legacy solfa.
   const normalized = mode === 'swarasthana'
     ? phrase.split(/\s+/).map(token => token === 'S' ? 's' : token === 'P' ? 'p' : token).join(' ')
-    : phrase
+    : phrase.split(/\s+/).map(token => /^[srgmpdn][123]?\.$/.test(token) ? `${token.slice(0, -1)},` : token).join(' ')
   return parseNotationSequence(normalized, { defaultVariants: getMelakartaVariantMap(parent) })
 }
 
-export type JanyaSpeed = 1 | 2 | 3
+/** Kālam: svaras per akshara (1st = 1, 2nd = 2, 3rd = 4 in chaturaśra nadai). */
+export type JanyaSpeed = 1 | 2 | 4
 export type JanyaDirection = 'arohana' | 'both' | 'avarohana'
+export type JanyaNotationMode = 'solfa' | 'swarasthana'
 
 export function janyaScalePhrases(raga: JanyaPracticeRaga, direction: JanyaDirection): string[] {
   return direction === 'both' ? [raga.arohana, raga.avarohana] : [raga[direction]]
 }
 
-export function janyaNotationTokens(phrase: string, parent: number) {
-  const parsed = parseJanyaNotation(phrase, parent, 'swarasthana')
+export function janyaNotationTokens(phrase: string, parent: number, mode: JanyaNotationMode = 'swarasthana') {
+  const parsed = parseJanyaNotation(phrase, parent, mode)
   let itemIndex = 0
   let noteIndex = -1
   return phrase.trim().split(/\s+/).filter(Boolean).map(raw => {
@@ -145,18 +148,115 @@ export function janyaEventIndexAtTime(events: { startSeconds: number; durationSe
   return high >= 0 && elapsed < events[high].startSeconds + events[high].durationSeconds ? high : -1
 }
 
-export function buildJanyaPlaybackPlan(phrases: string[], parent: number, bpm: number, speed: JanyaSpeed) {
+export interface JanyaPlaybackOptions {
+  /**
+   * Silence between phrases (e.g. ārohaṇa → avarohaṇa), in beats of the base
+   * tempo. It does not shrink in 2nd / 3rd kālam. Default 0.
+   */
+  phraseGapBeats?: number
+  /**
+   * Aksharas per tāla round. When given, the pause is placed only where a
+   * phrase ends exactly on a round (so the tāla is never broken), and the
+   * count restarts on sam after it.
+   */
+  talaBeats?: number
+  /** Repeat the whole exercise (up to 4 āvṛttis) until it ends on sam. Needs talaBeats. */
+  fillRound?: boolean
+  /**
+   * Practice aid (not in the books): silent aksharas between phrases that end
+   * mid-round, counted inside the tāla; the plan then runs on silently to sam.
+   */
+  silentAksharas?: number
+}
+
+/** Pause used between ārohaṇa and avarohaṇa everywhere in the app: one beat. */
+export const PHRASE_PAUSE_BEATS = 1
+
+export function phrasePauseSeconds(bpm: number, beats = PHRASE_PAUSE_BEATS): number {
+  return beats * 60 / bpm
+}
+
+export function buildJanyaPlaybackPlan(
+  phrases: string[],
+  parent: number,
+  bpm: number,
+  speed: JanyaSpeed,
+  mode: JanyaNotationMode = 'swarasthana',
+  options: JanyaPlaybackOptions = {},
+) {
   if (!Number.isFinite(bpm) || bpm <= 0) throw new Error('A positive tempo is required.')
-  if (![1, 2, 3].includes(speed)) throw new Error('Janya speed must be 1, 2 or 3.')
+  if (![1, 2, 4].includes(speed)) throw new Error('Kālam must be 1, 2 or 4 svaras per akshara.')
+  const gapBeats = options.phraseGapBeats ?? 0
+  if (!Number.isFinite(gapBeats) || gapBeats < 0) throw new Error('The phrase gap must be zero or more beats.')
+  const beatSeconds = 60 / bpm
+  // Each phrase on its own timeline first (relative seconds).
+  const local = phrases.map((phrase, phraseIndex) => {
+    let cursor = 0
+    const events: { item: Exclude<ParsedNotationItem, { kind: 'bar' }>; startSeconds: number; durationSeconds: number;
+      phraseIndex: number; tokenIndex: number; noteIndex: number | null; phraseBreak: boolean }[] = []
+    for (const [tokenIndex, { item, noteIndex }] of janyaNotationTokens(phrase, parent, mode).entries()) {
+      if (!item || item.kind === 'bar') continue
+      if (item.kind === 'rest' && item.durationBeats === 0) {
+        // Phrase separation (-): no time; the preceding svara lifts off a little.
+        const previous = events[events.length - 1]
+        if (previous) previous.phraseBreak = true
+        continue
+      }
+      const duration = item.durationBeats * beatSeconds / speed
+      events.push({ item, startSeconds: cursor, durationSeconds: duration, phraseIndex, tokenIndex, noteIndex, phraseBreak: false })
+      cursor += duration
+    }
+    return { events, seconds: cursor }
+  })
+  // Lay the phrases out in tāla (or, without a tāla, with a gap after every phrase).
+  const talaBeats = options.talaBeats
+  const layout: { phraseIndex: number; repetition: number; startSeconds: number; originSeconds: number; pauseAfter: number; silentAfter: number }[] = []
+  let flowSeconds = 0
+  if (talaBeats && Number.isInteger(talaBeats) && talaBeats > 0) {
+    const flow = planPracticeFlow(local.map(phrase => phrase.seconds / beatSeconds * speed), speed, talaBeats,
+      { pauseBeats: gapBeats, fillRound: options.fillRound, silentAksharas: options.silentAksharas })
+    flowSeconds = flow.totalBeats * beatSeconds
+    for (const phrase of flow.phrases) {
+      layout.push({ phraseIndex: phrase.phraseIndex, repetition: phrase.repetition, startSeconds: phrase.startBeat * beatSeconds,
+        originSeconds: phrase.countOriginBeat * beatSeconds, pauseAfter: phrase.pauseAfterBeats * beatSeconds,
+        silentAfter: phrase.gapAfterBeats * beatSeconds })
+    }
+  } else {
+    let cursor = 0
+    local.forEach((phrase, phraseIndex) => {
+      const hasNote = phrase.events.some(event => event.item.kind === 'note')
+      const pauseAfter = hasNote && phraseIndex < local.length - 1 ? gapBeats * beatSeconds : 0
+      layout.push({ phraseIndex, repetition: 0, startSeconds: cursor, originSeconds: cursor, pauseAfter, silentAfter: 0 })
+      cursor += phrase.seconds + pauseAfter
+    })
+  }
   let durationSeconds = 0
-  const events = phrases.flatMap((phrase, phraseIndex) => janyaNotationTokens(phrase, parent).flatMap(({ item, noteIndex }, tokenIndex) => {
-    if (!item || item.kind === 'bar') return []
-    const duration = item.durationBeats * 60 / bpm / speed
-    const startSeconds = durationSeconds
-    durationSeconds += duration
-    return [{ item, startSeconds, durationSeconds: duration, phraseIndex, tokenIndex, noteIndex }]
-  }))
+  const events = layout.flatMap((place, index) => {
+    const phraseEvents = local[place.phraseIndex].events.map(event => ({
+      ...event,
+      startSeconds: place.startSeconds + event.startSeconds,
+      repetition: place.repetition,
+      /** Time (from plan start) at which the tāla count last restarted on sam. */
+      countOriginSeconds: place.originSeconds,
+      ringOutSeconds: 0,
+      /** Seconds the svara lifts off early so a phrase split is heard (timing unchanged). */
+      breathSeconds: event.phraseBreak && event.item.kind === 'note' ? phraseBreathSeconds(event.durationSeconds) : 0,
+    }))
+    durationSeconds = Math.max(durationSeconds, place.startSeconds + local[place.phraseIndex].seconds)
+    // Phrase endings: before a pause the last svara ends cleanly so the pause is
+    // real silence; where the next phrase follows directly in tāla, the svara lifts
+    // off a little early (a breath). Only the very last svara rings out.
+    const isLast = index === layout.length - 1
+    const lastNote = [...phraseEvents].reverse().find(event => event.item.kind === 'note')
+    if (lastNote && gapBeats > 0) {
+      if (isLast) lastNote.ringOutSeconds = gapBeats * beatSeconds
+      else if (place.pauseAfter <= 0 && place.silentAfter <= 0) lastNote.breathSeconds = phraseBreathSeconds(lastNote.durationSeconds)
+    }
+    return phraseEvents
+  })
   if (!events.some(event => event.item.kind === 'note')) throw new Error('No playable notes in the supplied notation.')
+  // Silent counted aksharas at the end (silent-akshara mode) keep the tāla running to sam.
+  durationSeconds = Math.max(durationSeconds, flowSeconds)
   return { events, durationSeconds }
 }
 

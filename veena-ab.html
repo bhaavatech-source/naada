@@ -1,0 +1,76 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Naada | Vina A/B Audition</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:28px 18px;background:#10151c;color:#edf1f5;font-family:system-ui,sans-serif}
+main{max-width:900px;margin:auto}
+.panel{background:#1b2530;border:1px solid #344252;border-radius:12px;padding:22px;margin:18px 0}
+.muted{color:#aab5c2;line-height:1.6}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+button{border:0;border-radius:8px;padding:13px 20px;background:#d5b16b;color:#171717;font-weight:700;cursor:pointer}
+button.secondary{background:#344252;color:white}
+button:disabled{opacity:.45;cursor:not-allowed}
+canvas{width:100%;height:170px;background:#0c1117;border-radius:8px;display:block}
+label{display:block;margin:14px 0}
+input{width:100%;margin-top:8px}
+output{float:right;color:#e5c17b}
+#status{color:#e5c17b;min-height:24px}
+</style>
+</head>
+<body>
+<main>
+<h1>Vīṇā Synthesis A/B Lab</h1>
+<p class="muted">Same pitch · Same duration · Two synthesis approaches</p>
+
+<section class="panel">
+<h2>Test conditions</h2>
+<p>Fundamental: <strong>261.63 Hz</strong></p>
+<p>Duration: <strong>2.5 seconds</strong></p>
+<p>Excitation: <strong>Single pluck</strong> for Prototype 0.2</p>
+<label>Master gain <output id="gainValue">0.35</output>
+<input id="gain" type="range" min="0.05" max="0.8" step="0.01" value="0.35">
+</label>
+</section>
+
+<section class="grid">
+<div class="panel">
+<h2>A — Prototype 0.1</h2>
+<p class="muted">Six additive sine-wave harmonics with a shared envelope.</p>
+<button id="playA">▶ Play A</button>
+</div>
+<div class="panel">
+<h2>B — Prototype 0.2</h2>
+<p class="muted">Noise excitation, delayed feedback and experimental body resonances.</p>
+<button id="playB">▶ Play B</button>
+</div>
+</section>
+
+<section class="panel">
+<h2>Playback controls</h2>
+<button id="stop" class="secondary" disabled>■ Stop</button>
+<p id="status">Ready. Listen to A first, then B.</p>
+</section>
+
+<section class="panel">
+<h2>Live waveform</h2>
+<canvas id="wave" width="900" height="170"></canvas>
+</section>
+
+<section class="panel">
+<h2>Live frequency spectrum</h2>
+<canvas id="spectrum" width="900" height="170"></canvas>
+</section>
+
+<section class="panel">
+<h2>Listening observations</h2>
+<p class="muted">Compare the initial attack, tonal character, decay, sustain and any buzzing or metallic quality. The same gain setting does not guarantee equal perceived loudness.</p>
+<p class="muted">Neither prototype is yet verified against a real Vīṇā recording.</p>
+</section>
+</main>
+<script type="module" src="/src/audio/gamaka/veenaABAudition.ts"></script>
+</body>
+</html>

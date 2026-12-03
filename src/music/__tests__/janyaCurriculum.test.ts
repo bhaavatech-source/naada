@@ -59,7 +59,7 @@ export function runJanyaTests(): number {
   for (const raga of released.ragas) {
     check(isJanyaScaleReferenceVerified(raga) && !raga.scalePlaybackBlocked &&
       !!raga.source?.includes(raga.scaleReviewStatus === 'EXCEL_SCALE_VERIFIED' ? 'Sheet1!C' : 'PDF page'), `${raga.name}: reference location and scale approval`)
-    for (const speed of [1, 2, 3] as const) {
+    for (const speed of [1, 2, 4] as const) {
       const phrases = [raga.arohana, raga.avarohana]
       const plan = buildJanyaPlaybackPlan(phrases, raga.parent, 80, speed)
       check(plan.events.length === phrases.flatMap(phrase => janyaNotationTokens(phrase, raga.parent)).length, `${raga.name}: every scale position audible at ${speed}x`)
@@ -73,7 +73,7 @@ export function runJanyaTests(): number {
       check(!!ex.mathematicalReview && ex.mathematicalReview.arohana > 90 && ex.mathematicalReview.avarohana > 90,
         `${raga.name}/${ex.name}: strict directional thresholds`)
       check(validateJanyaExercise(raga, ex, released.releaseStatus).length === 0, `${raga.name}/${ex.name}: playback revalidates mathematical rules`)
-      for (const speed of [1, 2, 3] as const) {
+      for (const speed of [1, 2, 4] as const) {
         const phrases = ex.sections.map(section => section.notation.swarasthana)
         const plan = buildJanyaPlaybackPlan(phrases, raga.parent, 80, speed)
         check(plan.events.every(event => {
@@ -231,7 +231,7 @@ export function runJanyaTests(): number {
   check(validateJanyaExercise(malahari, first, data.releaseStatus).some(issue => issue.includes('outside the supplied scale')), 'Malahari omitted notes must be detected, not only the approval flag')
   check(malahari.exercises.mel_sthayi_varisai?.[0].sections.length === 6, 'all four Mel Sthayi parts plus directional summaries must be retained')
   for (const raga of data.ragas) {
-    for (const speed of [1, 2, 3] as const) {
+    for (const speed of [1, 2, 4] as const) {
       const plan = buildJanyaPlaybackPlan(janyaScalePhrases(raga, 'both'), raga.parent, 80, speed)
       check(plan.durationSeconds > 0 && plan.events.length > 0, `${raga.name}: playable scale at ${speed}x`)
       const displayed = janyaScalePhrases(raga, 'both').map(phrase => janyaNotationTokens(phrase, raga.parent))
@@ -281,8 +281,16 @@ export function runJanyaTests(): number {
   check(janyaScalePhrases(verified, 'both').join(' ') === `${verified.arohana} ${verified.avarohana}`, 'both direction order')
   const phrase = ['S R1 , | - M1 P D1 Ṡ ||']
   const normal = buildJanyaPlaybackPlan(phrase, 15, 60, 1)
-  check(normal.events.map(event => event.tokenIndex).join() === '0,1,4,5,6,7,8', 'bars and holds must not shift displayed note positions')
-  check(normal.events.map(event => event.noteIndex).join() === '0,1,,2,3,4,5', 'rests must not increment the audible note ordinal')
+  const melakartaSolfa = buildJanyaPlaybackPlan(['s R g M p D n S'], 15, 60, 1, 'solfa')
+  check(melakartaSolfa.events[1].item.kind === 'note' && melakartaSolfa.events[1].item.token.octave === 1 &&
+    melakartaSolfa.events[1].item.token.svaraId === 'R1', 'legacy solfa resolves Melakarta variants and uppercase upper-octave notes')
+  check(normal.events[0].item.kind === 'note' && normal.events[0].item.token.octave === 0,
+    'explicit Janya svarasthana keeps bare S in the middle octave')
+  const legacyLower = buildJanyaPlaybackPlan(['n. n_ n,'], 15, 60, 1, 'solfa')
+  check(legacyLower.events.every(event => event.item.kind === 'note' && event.item.token.octave === -1),
+    'legacy Melakarta dot, underscore and comma markers all represent the lower octave')
+  check(normal.events.map(event => event.tokenIndex).join() === '0,1,5,6,7,8', 'bars, holds and phrase dashes must not shift displayed note positions')
+  check(normal.events.map(event => event.noteIndex).join() === '0,1,2,3,4,5', 'a phrase dash is not an audible note')
   const displayed = janyaNotationTokens(phrase[0], 15)
   check(displayed[2].item === undefined && displayed[1].item?.kind === 'note' && displayed[1].item.durationBeats === 2, 'comma holds extend the original displayed note')
   for (let index = 0; index < normal.events.length; index++) {
@@ -299,9 +307,11 @@ export function runJanyaTests(): number {
   rejects(() => buildJanyaPlaybackPlan(['S (G3) P'], 15, 60, 1), 'unsupported displayed notation must never play hidden solfa')
   const sparse = buildJanyaPlaybackPlan(['S R1 M1 P D1 Ṡ'], 15, 60, 1)
   check(sparse.events.length === 6, 'a six-note scale must schedule six notes, not eight parent-scale notes')
-  check(normal.durationSeconds === 7.5, 'holds and rests must count towards cycle duration')
-  check(normal.events[1].durationSeconds === 2 && normal.events[2].startSeconds === 3, 'hold and rest timeline')
-  for (const speed of [1, 2, 3] as const) {
+  check(normal.durationSeconds === 7, 'holds count towards cycle duration; a phrase dash takes no time (karnATik notation)')
+  check(normal.events[1].breathSeconds > 0 && normal.events[1].breathSeconds < normal.events[1].durationSeconds && normal.events[0].breathSeconds === 0,
+    'the svara before a phrase dash lifts off slightly without changing the timing')
+  check(normal.events[1].durationSeconds === 2 && normal.events[2].startSeconds === 3, 'hold and phrase-dash timeline')
+  for (const speed of [1, 2, 4] as const) {
     const plan = buildJanyaPlaybackPlan(phrase, 15, 60, speed)
     check(plan.durationSeconds === normal.durationSeconds / speed, `exact ${speed}x cycle duration`)
     check(plan.events.every((event, index) => Math.abs(event.startSeconds - normal.events[index].startSeconds / speed) < 1e-10), `exact ${speed}x onset times`)
@@ -310,6 +320,29 @@ export function runJanyaTests(): number {
   check(buildJanyaPlaybackPlan(phrase, 15, 120, 1).durationSeconds === normal.durationSeconds / 2, 'BPM and speed must be independent')
   rejects(() => buildJanyaPlaybackPlan(phrase, 15, 0, 1), 'zero tempo must be rejected')
   rejects(() => buildJanyaPlaybackPlan(['- |'], 15, 60, 1), 'rest-only practice must be rejected')
+  const paused = buildJanyaPlaybackPlan(['S R1 G3', 'G3 R1 S'], 15, 60, 2, 'swarasthana', { phraseGapBeats: 1 })
+  check(Math.abs(paused.events[3].startSeconds - (1.5 + 1)) < 1e-10, 'avarohana starts one base beat after arohana ends, at any speed')
+  check(Math.abs(paused.durationSeconds - (3 + 1)) < 1e-10, 'the pause belongs between phrases, not after the last one')
+  check(paused.events[2].ringOutSeconds === 0 && paused.events[5].ringOutSeconds === 1 && paused.events[0].ringOutSeconds === 0, 'the pause is silent; only the final svara rings out')
+  check(janyaEventIndexAtTime(paused.events, 2) === -1, 'no highlight during the arohana-avarohana pause')
+  check(buildJanyaPlaybackPlan(['S R1', 'R1 S'], 15, 60, 1).events[2].startSeconds === 2, 'default plans keep phrases contiguous')
+  rejects(() => buildJanyaPlaybackPlan(['S'], 15, 60, 1, 'swarasthana', { phraseGapBeats: -1 }), 'negative pause must be rejected')
+  rejects(() => buildJanyaPlaybackPlan(['S'], 15, 60, 3 as never), '3 svaras per akshara is not a chaturasra kalam')
+  const adiArohana = 'S R1 G3 M1 | P D1 | N3 Ṡ ||', adiAvarohana = 'Ṡ N3 D1 P | M1 G3 | R1 S ||'
+  const kalamOnePlan = buildJanyaPlaybackPlan([adiArohana, adiAvarohana], 15, 60, 1, 'swarasthana', { phraseGapBeats: 1, talaBeats: 8, fillRound: true })
+  check(kalamOnePlan.events[8].startSeconds === 9 && kalamOnePlan.events[8].countOriginSeconds === 9, '1st kalam: pause after a full round, avarohana restarts on sam')
+  const kalamTwoPlan = buildJanyaPlaybackPlan([adiArohana, adiAvarohana], 15, 60, 2, 'swarasthana', { phraseGapBeats: 1, talaBeats: 8, fillRound: true })
+  check(kalamTwoPlan.events[8].startSeconds === 4 && kalamTwoPlan.events[8].countOriginSeconds === 0 && kalamTwoPlan.durationSeconds === 8, '2nd kalam: avarohana continues in the same Adi round')
+  const kalamThreePlan = buildJanyaPlaybackPlan([adiArohana, adiAvarohana], 15, 60, 4, 'swarasthana', { phraseGapBeats: 1, talaBeats: 8, fillRound: true })
+  check(kalamThreePlan.events.length === 32 && kalamThreePlan.durationSeconds === 8 && kalamThreePlan.events[16].repetition === 1 && kalamThreePlan.events[16].startSeconds === 4,
+    '3rd kalam: two avrittis complete one Adi round')
+  check(kalamTwoPlan.events[7].breathSeconds > 0 && kalamTwoPlan.events[7].breathSeconds < kalamTwoPlan.events[7].durationSeconds && kalamTwoPlan.events[8].startSeconds === 4,
+    '2nd kalam: the last svara of arohana lifts off early (a breath) while avarohana still starts on beat 5')
+  check(kalamOnePlan.events[7].breathSeconds === 0 && kalamOnePlan.events[7].ringOutSeconds === 0, '1st kalam: svara ends cleanly before the silent pause')
+  const silentAksharaPlan = buildJanyaPlaybackPlan([adiArohana, adiAvarohana], 15, 60, 2, 'swarasthana', { phraseGapBeats: 1, talaBeats: 8, fillRound: true, silentAksharas: 1 })
+  check(silentAksharaPlan.events[8].startSeconds === 5 && silentAksharaPlan.events[8].countOriginSeconds === 0 && silentAksharaPlan.events[7].breathSeconds === 0 && silentAksharaPlan.durationSeconds === 16,
+    'optional silent akshara: avarohana on beat 6, counted in the tala, and the plan runs silently on to sam')
+  check(kalamThreePlan.events[15].breathSeconds > 0 && kalamThreePlan.events[31].breathSeconds === 0, '3rd kalam: breath between phrases, final svara rings out instead')
   check(validateJanyaExercise(verified, ex, 'VERIFIED_FOR_RELEASE').length === 0, 'matching approved fixture should pass')
   check(validateJanyaExercise(verified, ex).length > 0, 'missing release approval must remain locked')
   check(validateJanyaExercise({ ...verified, reviewStatus: undefined }, ex, 'VERIFIED_FOR_RELEASE').length > 0, 'missing raaga approval must remain locked')

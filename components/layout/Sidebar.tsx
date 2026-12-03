@@ -11,7 +11,6 @@ const NAV_ITEMS: { id: AppModule; icon: import('lucide-react').LucideIcon; label
   { id:'janya',    icon: ListMusic, label:'Janya Rāgas',  sub:'Derived ragas' },
   { id:'tala',     icon: Drum, label:'Tāla Trainer',   sub:'L1 → L2 → L3' },
   { id:'shruti',   icon: AudioLines, label:'Śruti Trainer',  sub:'Pitch detection' },
-  { id:'gamaka',   icon: AudioLines, label:'Gamaka Trainer', sub:'Gamaka practice' },
   { id:'resources',  icon: BookOpen, label:'Resources', sub:'Learning materials' },
   { id:'builder',  icon: Piano, label:'Music Builder',  sub:'Compose & create' },
   { id:'progress', icon: ChartNoAxesCombined, label:'My Progress',    sub:'Sessions & stats' },
@@ -190,6 +189,5 @@ export default function Sidebar() {
     </aside>
   )
 }
-
 
 

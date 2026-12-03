@@ -180,7 +180,11 @@ export function parseNotationSequence(
       continue;
     }
     if (raw === '-') {
-      result.push(Object.freeze({ kind: 'rest', raw: '-', durationBeats: 0.5 }));
+      // A dash separates phrases and takes no time: "sing so that each phrase is
+      // continuous and the notes are only split where the dashes occur"
+      // (karnATik Beginners' Lessons Notation, p. 3). Counting it as a rest would
+      // push the āvartana past its tāla (e.g. 8½ aksharas in Ādi).
+      result.push(Object.freeze({ kind: 'rest', raw: '-', durationBeats: 0 }));
       continue;
     }
     result.push(Object.freeze({ kind: 'note', token: parseSvaraToken(raw, context), durationBeats: 1 }));

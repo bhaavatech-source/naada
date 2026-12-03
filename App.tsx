@@ -10,7 +10,6 @@ import MusicBuilder from './modules/MusicBuilder'
 import Progress from './modules/Progress'
 import About from './modules/About'
 import Home from './modules/Home'
-import GamakaTrainer from './modules/GamakaTrainer'
 import JanyaLibrary from './modules/JanyaLibrary'
 
 export default function App() {
@@ -38,7 +37,6 @@ export default function App() {
     janya: <JanyaLibrary />,
     tala:     <TalaTrainer />,
     shruti:   <ShrutiTrainer />,
-    gamaka:   <GamakaTrainer />,
     resources:  <Resources />,
     builder:  <MusicBuilder />,
     progress: <Progress />,
@@ -87,4 +85,3 @@ export default function App() {
     </div>
   )
 }
-

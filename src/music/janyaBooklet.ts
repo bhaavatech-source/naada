@@ -72,7 +72,8 @@ export function integrateJanyaBooklet(value: unknown): JanyaPracticeData & { boo
     const pitch = (note: typeof notes[number][number]) => SVARA_REGISTRY[note.svaraId].canonicalSemitone + note.octave * 12
     const isVakra = notes[0].some((note, i) => i > 0 && pitch(note) < pitch(notes[0][i - 1])) ||
       notes[1].some((note, i) => i > 0 && pitch(note) > pitch(notes[1][i - 1]))
-    for (const speed of [1, 2, 3] as const) buildJanyaPlaybackPlan(phrases, review.parent, 80, speed)
+    // Every reviewed scale must play in all three kālams (1, 2 and 4 svaras per akshara).
+    for (const speed of [1, 2, 4] as const) buildJanyaPlaybackPlan(phrases, review.parent, 80, speed)
     const raga: JanyaPracticeRaga = {
       id: key, name, parent: review.parent, arohana: review.ascent, avarohana: review.descent, isVakra,
       source: `${review.evidence.document}, ${'cell' in review.evidence ? `${review.evidence.sheet}!${review.evidence.cell}` : `PDF page ${review.evidence.page}`}; entry: ${review.evidence.referenceName}`,

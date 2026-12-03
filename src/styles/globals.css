@@ -562,3 +562,87 @@ main > *,
 #root { overflow-x: clip; }
 img, svg, video, canvas { max-width: 100%; }
 button, input, select, textarea { max-width: 100%; }
+
+/* ── Hand guide marks under notes (Rāga Library + Janya) ───────────────── */
+.kriya-mark {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  box-sizing: border-box;
+  min-width: 36px;
+  min-height: 46px;
+  margin-top: 1px;
+  padding: 2px 2px 3px;
+  border: 1.5px solid transparent;
+  border-radius: 8px;
+  font-style: normal;
+  line-height: 1;
+  white-space: nowrap;
+  transition: transform 0.08s ease, background 0.08s ease;
+}
+.kriya-mark svg { display: block; margin: 1px 0; }
+.kriya-mark small { display: block; font-size: 10px; line-height: 1.1; font-weight: 700; letter-spacing: 0.01em; }
+.kriya-mark .kriya-mark-beat { color: var(--text-faint); font-weight: 600; }
+.kriya-mark-empty { min-width: 0; padding: 0; }
+.kriya-mark-active { transform: scale(1.1); }
+
+.kriya-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+.kriya-legend strong { color: var(--accent); font-size: 0.78rem; }
+.kriya-legend em { display: inline-flex; align-items: center; gap: 4px; font-style: normal; }
+.kriya-legend small { flex-basis: 100%; font-size: 0.68rem; color: var(--text-faint); line-height: 1.4; }
+.raga-exercise-grid > .kriya-legend-row { grid-column: 1 / -1; }
+
+.live-hand-guide { margin: 2px 0 8px; max-width: 360px; }
+
+.raga-list-toggle {
+  flex-shrink: 0;
+  margin-top: 3px;
+  padding: 5px 11px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* ── Practice tāla selector ─────────────────────────────────────────────── */
+.kriya-legend-row { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.practice-tala-select {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--text);
+}
+.practice-tala-select b { color: var(--accent); font-weight: 700; }
+.practice-tala-select select {
+  min-height: 34px;
+  max-width: min(100%, 420px);
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.8rem;
+}
+
+.practice-tala-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.practice-pause-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--text); cursor: pointer; }
+.practice-pause-toggle input { width: 16px; height: 16px; accent-color: var(--accent); }
+.practice-pause-toggle small { color: var(--text-faint); font-size: 0.7rem; }

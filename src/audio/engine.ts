@@ -1,5 +1,6 @@
 import type { InstrumentId } from '../types/index'
 import type { KriyaAction } from '../music/talaPractice'
+import { playInstrumentNote } from './instrumentVoice'
 
 
 let _ctx: AudioContext | null = null
@@ -30,9 +31,34 @@ export function stopAllSynthNotes(): void {
   }
 }
 
+let resumeListenersInstalled = false
+
+/**
+ * Browsers (especially Android WebView / Chrome on phones) suspend the audio
+ * engine when the user switches tab or app. Scheduled notes, highlights and
+ * "exercise finished" all run on the audio clock, so a context that is never
+ * resumed leaves playback frozen. Resume it as soon as the page is back.
+ */
+function installResumeListeners(): void {
+  if (resumeListenersInstalled || typeof document === 'undefined') return
+  resumeListenersInstalled = true
+  const resume = () => {
+    if (!_ctx || document.visibilityState !== 'visible') return
+    if (_ctx.state !== 'running' && _ctx.state !== 'closed') void _ctx.resume().catch(() => { /* needs a user gesture */ })
+  }
+  document.addEventListener('visibilitychange', resume)
+  window.addEventListener('focus', resume)
+  window.addEventListener('pageshow', resume)
+  // A tap anywhere also unlocks audio if the browser still refuses to resume.
+  window.addEventListener('pointerdown', resume, { passive: true })
+}
+
 export function getAudioContext(): AudioContext {
-  if (!_ctx) _ctx = new (window.AudioContext ?? (window as any).webkitAudioContext)()
-  if (_ctx.state === 'suspended') _ctx.resume()
+  if (!_ctx) {
+    _ctx = new (window.AudioContext ?? (window as any).webkitAudioContext)()
+    installResumeListeners()
+  }
+  if (_ctx.state === 'suspended') void _ctx.resume().catch(() => { /* resumed on the next gesture */ })
   return _ctx
 }
 export function getAudioOutputTime(
@@ -78,297 +104,35 @@ export function parseNoteToken(token: string): number {
   return tryParseNoteToken(token) ?? 0
 }
 
-// ─── Shared ADSR helper ────────────────────────────────────────────────────────
-function applyEnv(
-  gain: GainNode,
-  attack: number, decay: number, sustain: number, release: number,
-  duration: number, peakVol: number, startAt = gain.context.currentTime
-) {
-  const ctx = gain.context
-  const now = startAt
-  gain.gain.cancelScheduledValues(now)
-  gain.gain.setValueAtTime(0, now)
-  gain.gain.linearRampToValueAtTime(peakVol, now + attack)
-  gain.gain.linearRampToValueAtTime(peakVol * sustain, now + attack + decay)
-  gain.gain.setValueAtTime(peakVol * sustain, now + Math.max(attack + decay, duration - release))
-  gain.gain.linearRampToValueAtTime(0, now + duration + 0.01)
-}
-
-// ─── Vibrato helper ────────────────────────────────────────────────────────────
-function addVibrato(
-  ctx: BaseAudioContext, target: AudioParam,
-  rate: number, depth: number, delay: number, duration: number, startAt = ctx.currentTime
-) {
-  const lfo = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-  const lfoGain = ctx.createGain()
-  lfo.type = 'sine'
-  lfo.frequency.value = rate
-  lfoGain.gain.setValueAtTime(0, startAt)
-  lfoGain.gain.linearRampToValueAtTime(depth, startAt + delay)
-  lfo.connect(lfoGain)
-  lfoGain.connect(target)
-  lfo.start(startAt)
-  lfo.stop(startAt + duration + 0.1)
-}
-
-// ─── White noise helper ────────────────────────────────────────────────────────
-function createNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
-  const length = ctx.sampleRate * 0.2
-  const buf = ctx.createBuffer(1, length, ctx.sampleRate)
-  const data = buf.getChannelData(0)
-  for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1
-  return buf
-}
-
 // ─── Main synth ────────────────────────────────────────────────────────────────
+// All instruments now come from the shared voice in instrumentVoice.ts, so live
+// playback, Music Builder and downloads sound identical and are click-free.
 export function synthNote(
   hz: number, duration: number, instrument: InstrumentId, volume: number,
   when?: number, targetContext?: BaseAudioContext, targetDestination?: AudioNode,
+  ringOutSeconds = 0,
+  pulseSeconds = 0,
 ) {
   const ctx = targetContext ?? getAudioContext()
-  const output = targetDestination ?? ctx.destination
-  const out = ctx.createGain()
-  out.gain.value = volume
-  out.connect(output)
   // Live playback gets a tiny scheduling lead; offline renders stay sample-aligned.
   const now = targetContext
     ? Math.max(ctx.currentTime, when ?? ctx.currentTime)
     : Math.max(ctx.currentTime + 0.005, when ?? ctx.currentTime)
-  const dur = Math.max(duration, 0.15)
-
-  switch (instrument) {
-
-    // ── HUMAN VOICE ─────────────────────────────────────────────────────────
-    // Warm sine with formant bandpass filters (vowel "Aa"), slow onset, deep vibrato
-    case 'voice': {
-      const src = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-      src.type = 'sine'
-      src.frequency.value = hz
-
-      // Formant filters for vowel "aaaa" (F1~700Hz, F2~1200Hz)
-      const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 700; f1.Q.value = 8
-      const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 1200; f2.Q.value = 6
-
-      const gDry = ctx.createGain(); gDry.gain.value = 0.55
-      const gF1  = ctx.createGain(); gF1.gain.value  = 0.30
-      const gF2  = ctx.createGain(); gF2.gain.value  = 0.15
-
-      const env = ctx.createGain()
-      src.connect(gDry); gDry.connect(env)
-      src.connect(f1);   f1.connect(gF1); gF1.connect(env)
-      src.connect(f2);   f2.connect(gF2); gF2.connect(env)
-      env.connect(out)
-
-      applyEnv(env, 0.12, 0.08, 0.80, 0.18, dur, 1, now)
-      // Vibrato starts late (like a singer finds the note first)
-      addVibrato(ctx, src.frequency, 5.2, 5.5, 0.22, dur, now)
-      src.start(now); src.stop(now + dur + 0.2)
-      break
-    }
-
-    // ── VĪṆĀ ────────────────────────────────────────────────────────────────
-    // Sharp pluck, bright onset, long resonant exponential decay (like plucked string)
-    case 'veena': {
-      // Harmonics: bright, metallic
-      const ratios: [number, number][] = [[1,1],[2,0.55],[3,0.32],[4,0.18],[5,0.09],[6,0.05]]
-      ratios.forEach(([r, a]) => {
-        const osc = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-        osc.type = r === 1 ? 'sawtooth' : 'sine'
-        osc.frequency.value = hz * r
-        const g = ctx.createGain()
-        // Exponential decay — characteristic pluck shape
-        g.gain.setValueAtTime(a * volume * 1.1, now + 0.008)
-        g.gain.exponentialRampToValueAtTime(a * volume * 0.001, now + dur * 1.3)
-        osc.connect(g); g.connect(output)
-        osc.start(now); osc.stop(now + dur + 0.3)
-      })
-      // Sympathetic string buzz (quiet high harmonic flutter)
-      const buzz = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-      buzz.type = 'triangle'; buzz.frequency.value = hz * 7.1 // slightly detuned overtone
-      const bg = ctx.createGain()
-      bg.gain.setValueAtTime(volume * 0.04, now); bg.gain.exponentialRampToValueAtTime(0.0001, now + 0.4)
-      buzz.connect(bg); bg.connect(output)
-      buzz.start(now); buzz.stop(now + 0.5)
-      return // bypass out node (handled above directly)
-    }
-
-    // ── VIOLIN / SĀRAṄGĪ ────────────────────────────────────────────────────
-    // Slow bow attack, rich sawtooth, heavy continuous vibrato
-    case 'violin': {
-      const ratios: [number, number][] = [[1,1],[2,0.65],[3,0.45],[4,0.22],[5,0.12]]
-      const env = ctx.createGain()
-      env.connect(out)
-      applyEnv(env, 0.07, 0.06, 0.85, 0.14, dur, 1, now)
-      ratios.forEach(([r, a]) => {
-        const osc = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-        osc.type = 'sawtooth'; osc.frequency.value = hz * r
-        const g = ctx.createGain(); g.gain.value = a
-        // Bow pressure flutter — small random detuning on upper harmonics
-        if (r > 1) osc.detune.value = (Math.random() - 0.5) * 4
-        osc.connect(g); g.connect(env)
-        osc.start(now); osc.stop(now + dur + 0.2)
-      })
-      // Strong continuous vibrato from start
-      break
-    }
-
-    // ── VĀṂŚĪ FLUTE ─────────────────────────────────────────────────────────
-    // Breathy attack (white noise burst), then pure sine, gentle late vibrato
-    case 'flute': {
-      // Noise burst for breath attack
-      const noiseBuf = createNoiseBuffer(ctx)
-      const noise = trackPlaybackSource(ctx.createBufferSource(), ctx === _ctx); noise.buffer = noiseBuf
-      const nFilter = ctx.createBiquadFilter(); nFilter.type = 'bandpass'
-      nFilter.frequency.value = hz * 1.5; nFilter.Q.value = 3
-      const nEnv = ctx.createGain()
-      nEnv.gain.setValueAtTime(volume * 0.18, now)
-      nEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.09)
-      noise.connect(nFilter); nFilter.connect(nEnv); nEnv.connect(output)
-      noise.start(now); noise.stop(now + 0.1)
-
-      // Pure tone — sine with gentle 2nd harmonic
-      const osc1 = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx); osc1.type = 'sine'; osc1.frequency.value = hz
-      const osc2 = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx); osc2.type = 'sine'; osc2.frequency.value = hz * 2
-      const g1 = ctx.createGain(); g1.gain.value = 0.78
-      const g2 = ctx.createGain(); g2.gain.value = 0.22
-      const env = ctx.createGain(); env.connect(out)
-      applyEnv(env, 0.06, 0.04, 0.88, 0.10, dur, 1, now)
-      osc1.connect(g1); g1.connect(env)
-      osc2.connect(g2); g2.connect(env)
-      // Late vibrato (flute vibrato starts after note is established)
-      addVibrato(ctx, osc1.frequency, 5.0, 3.5, dur * 0.35, dur, now)
-      osc1.start(now); osc1.stop(now + dur + 0.15)
-      osc2.start(now); osc2.stop(now + dur + 0.15)
-      break
-    }
-
-    // ── SITAR ────────────────────────────────────────────────────────────────
-    // Very sharp attack, bright metallic, fast exponential decay, chikari buzz
-    case 'sitar': {
-      const ratios: [number, number][] = [[1,1],[2,0.72],[3,0.52],[4,0.35],[5,0.22],[6,0.13],[7,0.07]]
-      ratios.forEach(([r, a]) => {
-        const osc = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-        osc.type = 'sawtooth'; osc.frequency.value = hz * r
-        const g = ctx.createGain()
-        // Very fast pluck decay — sitar is percussive
-        g.gain.setValueAtTime(a * volume, now + 0.003)
-        g.gain.exponentialRampToValueAtTime(0.0001, now + dur * 0.9)
-        osc.connect(g); g.connect(output)
-        osc.start(now); osc.stop(now + dur + 0.1)
-      })
-      // Chikari (sympathetic drone string) — very high, quiet
-      const chikari = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-      chikari.type = 'triangle'; chikari.frequency.value = hz * 2 + 5 // slightly sharp
-      const cg = ctx.createGain()
-      cg.gain.setValueAtTime(volume * 0.07, now); cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.25)
-      chikari.connect(cg); cg.connect(output)
-      chikari.start(now); chikari.stop(now + 0.3)
-      return
-    }
-
-    // ── HARMONIUM ───────────────────────────────────────────────────────────
-    // Reed organ — instant on, flat sustain, instant off, slightly nasal
-    case 'harmonium': {
-      const ratios: [number, number][] = [[1,1],[2,0.48],[3,0.18],[4,0.08],[5,0.04]]
-      const env = ctx.createGain(); env.connect(out)
-      // Harmonium is very fast attack (bellows already pumped), flat sustain, quick cutoff
-      applyEnv(env, 0.015, 0.04, 0.95, 0.04, dur, 1, now)
-      ratios.forEach(([r, a]) => {
-        const osc = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-        // Square gives nasal reed character
-        osc.type = r === 1 ? 'square' : 'sawtooth'
-        osc.frequency.value = hz * r
-        const g = ctx.createGain(); g.gain.value = a
-        osc.connect(g); g.connect(env)
-        osc.start(now); osc.stop(now + dur + 0.1)
-      })
-      break
-    }
-
-    // ── PIANO ────────────────────────────────────────────────────────────────
-    // Sharp hammer attack, long exponential decay, NO vibrato, percussive
-    case 'piano': {
-      const ratios: [number, number][] = [[1,1],[2,0.42],[3,0.18],[4,0.09],[5,0.04]]
-      ratios.forEach(([r, a]) => {
-        const osc = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-        osc.type = 'triangle'; osc.frequency.value = hz * r
-        const g = ctx.createGain()
-        // Piano = very fast attack + natural exponential decay (no sustain pedal)
-        g.gain.setValueAtTime(a * volume, now + 0.003)
-        g.gain.exponentialRampToValueAtTime(a * volume * 0.3, now + 0.35)
-        g.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(dur, 0.8))
-        osc.connect(g); g.connect(output)
-        osc.start(now); osc.stop(now + Math.max(dur, 0.8) + 0.1)
-      })
-      return
-    }
-
-    // ── NĀDASVARAM ───────────────────────────────────────────────────────────
-    // Very loud outdoor reed, rich odd harmonics, wide slow vibrato, nasal
-    case 'nadaswaram': {
-      const ratios: [number, number][] = [[1,1],[2,0.82],[3,0.65],[4,0.45],[5,0.32],[6,0.22],[7,0.14]]
-      const env = ctx.createGain(); env.connect(out)
-      applyEnv(env, 0.04, 0.12, 0.80, 0.18, dur, 1, now)
-      const primaryOsc = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-      primaryOsc.type = 'sawtooth'; primaryOsc.frequency.value = hz
-      // Wide, slow vibrato — outdoors ceremonial character
-      addVibrato(ctx, primaryOsc.frequency, 4.5, 10, 0.06, dur, now)
-      ratios.forEach(([r, a]) => {
-        const osc = r === 1 ? primaryOsc : trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-        if (r !== 1) { osc.type = 'sawtooth'; osc.frequency.value = hz * r }
-        const g = ctx.createGain(); g.gain.value = a
-        osc.connect(g); g.connect(env)
-        osc.start(now); osc.stop(now + dur + 0.2)
-      })
-      break
-    }
-
-    // ── SĀRAṄGĪ ──────────────────────────────────────────────────────────────
-    // Bowed gut strings, grittier than violin, slower bow attack, nasal resonance
-    case 'sarangi': {
-      const ratios: [number, number][] = [[1,1],[2,0.58],[3,0.40],[4,0.25],[5,0.13]]
-      const env = ctx.createGain(); env.connect(out)
-      // Slower attack than violin — heavier bow pressure needed
-      applyEnv(env, 0.10, 0.07, 0.82, 0.20, dur, 1, now)
-      ratios.forEach(([r, a]) => {
-        const osc = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-        osc.type = 'sawtooth'; osc.frequency.value = hz * r
-        if (r > 1) osc.detune.value = (Math.random() - 0.5) * 8 // more detuning = grittier
-        const g = ctx.createGain(); g.gain.value = a
-        osc.connect(g); g.connect(env)
-        osc.start(now); osc.stop(now + dur + 0.2)
-      })
-      // Strong vibrato — sarangi players use heavy finger vibrato
-      const lfo = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx); lfo.type = 'sine'; lfo.frequency.value = 5.8
-      const lg = ctx.createGain(); lg.gain.setValueAtTime(0, now); lg.gain.linearRampToValueAtTime(8, now + 0.18)
-      // Connect to all oscillators is complex here — use env gain modulation instead
-      const envLfo = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx); envLfo.type = 'sine'; envLfo.frequency.value = 5.8
-      const elg = ctx.createGain(); elg.gain.value = 0.04
-      envLfo.connect(elg); elg.connect(env.gain)
-      envLfo.start(now); envLfo.stop(now + dur + 0.2)
-      break
-    }
-
-    // ── VIOLIN (rebuild with proper vibrato) ──────────────────────────────────
-    default: {
-      const ratios: [number, number][] = [[1,1],[2,0.65],[3,0.45],[4,0.22]]
-      const env = ctx.createGain(); env.connect(out)
-      applyEnv(env, 0.07, 0.06, 0.85, 0.14, dur, 1, now)
-      ratios.forEach(([r, a]) => {
-        const osc = trackPlaybackSource(ctx.createOscillator(), ctx === _ctx)
-        osc.type = 'sawtooth'; osc.frequency.value = hz * r
-        if (r === 1) addVibrato(ctx, osc.frequency, 6.2, 7, 0.12, dur, now)
-        const g = ctx.createGain(); g.gain.value = a
-        osc.connect(g); g.connect(env)
-        osc.start(now); osc.stop(now + dur + 0.2)
-      })
-      break
-    }
-  }
+  return playInstrumentNote({
+    ctx,
+    destination: targetDestination ?? ctx.destination,
+    hz,
+    startTime: now,
+    duration: Math.max(duration, 0.15),
+    instrument,
+    volume,
+    // These callers pass bare frequencies (no svara identity), so no kampita.
+    kampita: false,
+    ringOutSeconds,
+    pulseSeconds,
+    onSource: source => { trackPlaybackSource(source, ctx === _ctx) },
+  })
 }
-
-// ── Fix violin case that fell through ──────────────────────────────────────────
-// (violin handled in the default case above with proper vibrato)
 
 let clapBuffer: AudioBuffer | null = null
 
